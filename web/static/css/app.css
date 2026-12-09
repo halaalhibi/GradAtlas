@@ -1,0 +1,9 @@
+/*
+ * GradAtlas Design System Stylesheet Skeleton (web/static/css/app.css)
+ * Responsibilities:
+ * 1. Adaptive Dark / Light CSS custom property tokens (--bg, --surface, --text, --accent, --border).
+ * 2. Tabular numeric typography (`font-variant-numeric: tabular-nums`) for honest aligned financial tables.
+ * 3. Sticky Career Profile Bar, Provenance Banner, and responsive dashboard grid layouts.
+ * 4. Custom range slider controls, multi-select filter pills, and Segmented `Local PPP <-> Nominal USD` toggle.
+ * 5. Slide-over Country Career Dossier Drawer (`#country-dossier-drawer`) backdrop & transition rules.
+ */

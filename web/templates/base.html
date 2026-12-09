@@ -1,0 +1,27 @@
+{#
+  Base Application Shell Skeleton (web/templates/base.html)
+  Responsibilities:
+  1. HTML5 document head, adaptive dark/light theme initialization, app.css, and Apache ECharts script.
+  2. Top navigation bar (Ranker, Compare, Trends, Analytics Lab, Data Trust), theme toggle, and Share Link button.
+  3. Data Provenance Banner disclosing active Stack Overflow, World Bank PPP, and World Happiness vintage years.
+  4. Persistent Career Profile Bar (Target Job Roles, Tech Stack + ANY/ALL mode, Experience Band, Degree, Work Mode, Year range, min_n).
+  5. Block `content` for active view template and block `scripts` for page-specific ES6 controller module.
+  6. Shared slide-over Country Career Dossier Drawer (`<aside id="country-dossier-drawer">`).
+#}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}GradAtlas{% endblock %}</title>
+  <link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body>
+  <!-- Skeleton placeholder: Top Navigation, Provenance Banner, and Persistent Career Profile Bar -->
+  <main id="app-main">
+    {% block content %}{% endblock %}
+  </main>
+  <aside id="country-dossier-drawer" aria-hidden="true"></aside>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

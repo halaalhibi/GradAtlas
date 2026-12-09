@@ -1,0 +1,14 @@
+{#
+  Dataset Bootstrap Screen Skeleton (web/templates/bootstrap.html)
+  Responsibilities:
+  1. Displayed gracefully (zero 500 crash) when DuckDB / Parquet processed artifacts do not exist yet.
+  2. Shows checklist of detected raw files in `data/raw/` and processed store status.
+  3. Provides a 1-click "Fetch & Ingest Datasets" action (`POST /api/v1/admin/ingest`) and CLI command reference.
+#}
+{% extends "base.html" %}
+{% block title %}Initialize Dataset — GradAtlas{% endblock %}
+{% block content %}
+<section id="bootstrap-screen">
+  <!-- Skeleton placeholder: Setup card, raw file status list, and ingestion trigger -->
+</section>
+{% endblock %}

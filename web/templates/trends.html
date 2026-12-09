@@ -1,0 +1,17 @@
+{#
+  2019–2026 Historical Market Trajectory View Skeleton (web/templates/trends.html)
+  Responsibilities:
+  1. Country & Metric selector (Median PPP Salary, Median Nominal Salary, Remote Flexible %, Role/Stack Adoption %).
+  2. ECharts 2019–2026 multi-series trajectory chart rendering explicit visual line breaks (`null` gaps) when questions were omitted (2020–2021 RemoteWork) or country-year sample fell below `min_n`.
+  3. Year-over-year delta summary table with sample sizes (`n`) and macro vintage notes per year.
+#}
+{% extends "base.html" %}
+{% block title %}2019–2026 Market Trends — GradAtlas{% endblock %}
+{% block content %}
+<section id="trends-view">
+  <!-- Skeleton placeholder: Series controls, gap-aware ECharts timeline, and annual summary table -->
+</section>
+{% endblock %}
+{% block scripts %}
+<script type="module" src="/static/js/page_trends.js"></script>
+{% endblock %}

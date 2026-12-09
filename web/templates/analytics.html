@@ -1,0 +1,20 @@
+{#
+  Job Role, Tech Stack, Degree Payoff & Global Market Lab Skeleton (web/templates/analytics.html)
+  Responsibilities:
+  1. Scope switcher (Global Market vs. Specific Country scope) so students can explore "Which job & stack should I target?".
+  2. Job Role Decision Matrix (14 canonical roles: Entry-Level 0–2 yr Hiring Share vs. Median PPP/Nominal Pay + Top Languages).
+  3. Programming Language Pay-vs-Entry-Volume Quadrant Scatter chart.
+  4. Experience x Compensation 2D Density Heatmap + p25 / p50 / p75 percentile curves.
+  5. Education Degree Payoff chart (Bachelor's vs. Master's vs. Doctoral vs. Self-Taught overall and by Job Role).
+  6. Remote Arbitrage chart (Local In-Person vs. Fully Remote compensation inside each country).
+#}
+{% extends "base.html" %}
+{% block title %}Career & Market Analytics Lab — GradAtlas{% endblock %}
+{% block content %}
+<section id="analytics-view">
+  <!-- Skeleton placeholder: Scope selector and 5 analytical ECharts/table panels -->
+</section>
+{% endblock %}
+{% block scripts %}
+<script type="module" src="/static/js/page_analytics.js"></script>
+{% endblock %}

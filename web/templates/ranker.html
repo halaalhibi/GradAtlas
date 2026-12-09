@@ -1,0 +1,20 @@
+{#
+  Personal Country Ranker View Skeleton (web/templates/ranker.html)
+  Responsibilities:
+  1. Priority Sliders card (Pay, Quality of Life, Stack Job Market Size, Remote Flexibility) + Local PPP <-> Nominal USD toggle + 1-click Student Presets.
+  2. Summary KPI strip (Eligible Countries, Total Matching Developers, Measured Salaries, Global Pooled Mean & Median).
+  3. ECharts Ranked Country Leaderboard (0 baseline, IQR & n tooltips, click bar -> open Country Dossier).
+  4. ECharts Nominal USD vs. PPP Purchasing-Power Reality Check comparison panel.
+  5. Sortable Ranked Country Table + CSV export button.
+  6. Collapsible Suppressed Countries panels ("Insufficient Sample < min_n" and "Incomplete Macro Data").
+#}
+{% extends "base.html" %}
+{% block title %}Country Ranker — GradAtlas{% endblock %}
+{% block content %}
+<section id="ranker-view">
+  <!-- Skeleton placeholder: Priority controls, ECharts containers, ranked table, and suppressed buckets -->
+</section>
+{% endblock %}
+{% block scripts %}
+<script type="module" src="/static/js/page_ranker.js"></script>
+{% endblock %}

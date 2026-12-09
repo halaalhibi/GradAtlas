@@ -1,0 +1,19 @@
+{#
+  Data Engineering Reconciliation & Trust Ledger View Skeleton (web/templates/audit.html)
+  Responsibilities:
+  1. Physical Row Reconciliation KPI Banner & ECharts Waterfall (`Raw Rows = Exact Replays + Quarantined + Clean Kept`).
+  2. Compensation Integrity summary (13,252+ FX-recovered broken salaries, review-flagged outlier reason breakdown).
+  3. 2019–2026 Edition-by-Edition Audit & Schema Drift Reconciliation Table.
+  4. Unmatched `left_only` Territories disclosure panel.
+  5. Searchable, filterable, paginated Quarantine Record Inspector backed by DuckDB (`/api/v1/audit/quarantine`).
+#}
+{% extends "base.html" %}
+{% block title %}Data Trust & ETL Audit — GradAtlas{% endblock %}
+{% block content %}
+<section id="audit-view">
+  <!-- Skeleton placeholder: Reconciliation waterfall, per-year ledger, unmatched countries, quarantine explorer -->
+</section>
+{% endblock %}
+{% block scripts %}
+<script type="module" src="/static/js/page_audit.js"></script>
+{% endblock %}
