@@ -1,9 +1,10 @@
 """Data governance, system readiness, ETL orchestration, and quarantine inspection service."""
 
+from collections.abc import Callable
 from dataclasses import asdict
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any
 
 from config import MACRO_ASSETS, STACKOVERFLOW_ASSETS, SURVEY_YEARS, AppConfig
 from domain.errors import DatasetNotReadyError, PipelineIntegrityError, ValidationError
@@ -177,6 +178,7 @@ class AuditService:
         summary: AuditRunSummary = result.audit_summary
 
         # 3) Save: clean rows -> Parquet, audit + quarantine + country panel -> DuckDB.
+        Path(self.config.processed_data_dir).mkdir(parents=True, exist_ok=True)
         self.repo.initialize_schema()
         written = int(self.store.write_clean_responses(result.clean_frame))
         if written != summary.kept_rows:
@@ -272,6 +274,9 @@ class AuditService:
             raise ValidationError("offset must be >= 0")
         if survey_year is not None and survey_year not in STACKOVERFLOW_ASSETS:
             raise ValidationError(f"Unknown survey year: {survey_year}")
+
+        run_id = run_id.strip() or None if run_id else None
+        reason = reason.strip() or None if reason else None
 
         if run_id is None:
             latest = self.repo.get_latest_audit_run()

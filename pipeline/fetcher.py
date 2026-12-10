@@ -1,20 +1,20 @@
 """Concurrent, atomic dataset downloader with SHA-256 checksum logging."""
 
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 import hashlib
 import json
 import os
 from pathlib import Path
-from typing import Callable
 
 from config import MACRO_ASSETS, RAW_DATA_DIR, STACKOVERFLOW_ASSETS, RemoteAsset
 from domain.errors import DataFetchError
 
 CHUNK_SIZE_BYTES = 1024 * 1024  # 1 MiB
 MANIFEST_FILENAME = "fetch_manifest.json"
-USER_AGENT = "GradAtlas/0.1 (university data-engineering project)"
+USER_AGENT = "GradAtlas/0.1"
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,7 +116,7 @@ def write_fetch_manifest(results: list[FetchResult], target_dir: Path) -> Path:
     """Write a JSON log of every fetched file (name, size, SHA-256) so the raw data is auditable."""
     manifest_path = Path(target_dir) / MANIFEST_FILENAME
     payload = {
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "files": [
             {
                 "key": result.key,

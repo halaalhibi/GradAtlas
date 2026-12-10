@@ -9,11 +9,19 @@ class GradAtlasError(Exception):
 
     def __init__(self, message: str, *, details: dict[str, object] | None = None) -> None:
         """Initialize domain error with human-readable message and optional structured context."""
-        pass
+        super().__init__(message)
+        self.message = message
+        self.details: dict[str, object] = dict(details) if details is not None else {}
 
     def to_payload(self) -> dict[str, object]:
         """Serialize exception into the canonical JSON API error envelope."""
-        pass
+        return {
+            "error": {
+                "code": self.error_code,
+                "message": self.message,
+                "details": self.details,
+            }
+        }
 
 
 class ValidationError(GradAtlasError):

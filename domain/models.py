@@ -1,9 +1,11 @@
 """Typed domain models, query validators, and analytical DTOs for GradAtlas."""
 
 from dataclasses import dataclass, field
+import math
 from typing import Literal
 
 from config import DEFAULT_MIN_SAMPLE_SIZE, SURVEY_YEARS
+from domain.errors import ValidationError
 
 PayMode = Literal["ppp", "nominal"]
 MatchMode = Literal["any", "all"]
@@ -47,6 +49,66 @@ CANONICAL_JOB_ROLES: tuple[str, ...] = (
     "Engineering Manager / Architect",
 )
 
+_CANONICAL_ROLE_BY_CASEFOLD: dict[str, str] = {
+    role.casefold(): role for role in CANONICAL_JOB_ROLES
+}
+
+_MAX_MIN_SAMPLE_SIZE: int = 10_000
+
+
+def _normalize_string_tuple(
+    values: tuple[str, ...] | list[str],
+    field_name: str,
+    *,
+    canonical_lookup: dict[str, str] | None = None,
+) -> tuple[str, ...]:
+    """Strip, drop blanks, optionally snap to canonical casing, and deduplicate preserving order."""
+    if isinstance(values, (str, bytes)):
+        raise ValidationError(f"{field_name} must be a tuple or list of strings, not a bare string.")
+    try:
+        items = list(values)
+    except TypeError as exc:
+        raise ValidationError(f"{field_name} must be an iterable of strings.") from exc
+
+    cleaned: list[str] = []
+    for item in items:
+        if not isinstance(item, str):
+            raise ValidationError(f"Every entry in {field_name} must be a string.")
+        token = item.strip()
+        if not token:
+            continue
+        if canonical_lookup is not None:
+            token = canonical_lookup.get(token.casefold(), token)
+        cleaned.append(token)
+    return tuple(dict.fromkeys(cleaned))
+
+
+def _normalize_optional_choice(
+    value: str | None,
+    allowed: dict[str, str],
+    field_name: str,
+) -> str | None:
+    """Normalize blank strings to None and validate membership against allowed enum keys."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValidationError(f"{field_name} must be a string or None.")
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if cleaned not in allowed:
+        raise ValidationError(
+            f"Unsupported {field_name} {cleaned!r}. Expected one of {list(allowed)}."
+        )
+    return cleaned
+
+
+def _require_int(value: int, field_name: str) -> int:
+    """Ensure value is a true integer (rejecting booleans and floats)."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValidationError(f"{field_name} must be an integer (received {value!r}).")
+    return value
+
 
 @dataclass(slots=True)
 class ProfileQuery:
@@ -65,7 +127,50 @@ class ProfileQuery:
 
     def __post_init__(self) -> None:
         """Normalize tuple inputs and validate enum values, year bounds, and min_n threshold."""
-        pass
+        self.roles = _normalize_string_tuple(
+            self.roles,
+            "roles",
+            canonical_lookup=_CANONICAL_ROLE_BY_CASEFOLD,
+        )
+        self.languages = _normalize_string_tuple(self.languages, "languages")
+
+        if self.role_match not in ("any", "all"):
+            raise ValidationError(
+                f"Invalid role_match mode {self.role_match!r}. Expected 'any' or 'all'."
+            )
+        if self.language_match not in ("any", "all"):
+            raise ValidationError(
+                f"Invalid language_match mode {self.language_match!r}. Expected 'any' or 'all'."
+            )
+
+        self.ed_level = _normalize_optional_choice(
+            self.ed_level, EDUCATION_LEVEL_LABELS, "ed_level"
+        )
+        self.exp_band = _normalize_optional_choice(
+            self.exp_band, EXPERIENCE_BAND_LABELS, "exp_band"
+        )
+        self.work_mode = _normalize_optional_choice(
+            self.work_mode, WORK_MODE_LABELS, "work_mode"
+        )
+
+        self.year_start = _require_int(self.year_start, "year_start")
+        self.year_end = _require_int(self.year_end, "year_end")
+        self.min_n = _require_int(self.min_n, "min_n")
+
+        min_yr, max_yr = min(SURVEY_YEARS), max(SURVEY_YEARS)
+        if not (min_yr <= self.year_start <= max_yr) or not (min_yr <= self.year_end <= max_yr):
+            raise ValidationError(
+                f"Survey year bounds must fall within {min_yr}–{max_yr} "
+                f"(received {self.year_start}–{self.year_end})."
+            )
+        if self.year_start > self.year_end:
+            raise ValidationError(
+                f"year_start ({self.year_start}) cannot exceed year_end ({self.year_end})."
+            )
+        if not (1 <= self.min_n <= _MAX_MIN_SAMPLE_SIZE):
+            raise ValidationError(
+                f"min_n must be between 1 and {_MAX_MIN_SAMPLE_SIZE} (received {self.min_n})."
+            )
 
 
 @dataclass(slots=True)
@@ -80,17 +185,37 @@ class RankingWeights:
 
     def __post_init__(self) -> None:
         """Validate weight ranges (0..100), non-zero sum, and pay_mode literal."""
-        pass
+        for attr in ("pay_weight", "qol_weight", "demand_weight", "remote_weight"):
+            raw = getattr(self, attr)
+            if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+                raise ValidationError(f"{attr} must be a finite number (received {raw!r}).")
+            val = float(raw)
+            if not math.isfinite(val) or not (0.0 <= val <= 100.0):
+                raise ValidationError(f"{attr} must be between 0 and 100 (received {raw!r}).")
+            setattr(self, attr, val)
+
+        if self.pay_mode not in ("ppp", "nominal"):
+            raise ValidationError(
+                f"Invalid pay_mode {self.pay_mode!r}. Expected 'ppp' or 'nominal'."
+            )
+        if self.total_weight <= 0.0:
+            raise ValidationError("At least one ranking priority weight must be greater than zero.")
 
     @property
     def total_weight(self) -> float:
         """Return sum of raw user priority weights."""
-        pass
+        return self.pay_weight + self.qol_weight + self.demand_weight + self.remote_weight
 
     @property
     def normalized(self) -> dict[str, float]:
         """Return priority weights scaled to sum to 1.0."""
-        pass
+        total = self.total_weight
+        return {
+            "pay": self.pay_weight / total,
+            "qol": self.qol_weight / total,
+            "demand": self.demand_weight / total,
+            "remote": self.remote_weight / total,
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,7 +234,13 @@ class YearAuditMetrics:
     @property
     def reconciled(self) -> bool:
         """Verify physical row conservation (kept + replays + quarantined == raw_rows)."""
-        pass
+        return (
+            self.raw_rows >= 0
+            and self.kept_rows >= 0
+            and self.replays_removed >= 0
+            and self.quarantined_rows >= 0
+            and (self.kept_rows + self.replays_removed + self.quarantined_rows == self.raw_rows)
+        )
 
 
 @dataclass(frozen=True, slots=True)

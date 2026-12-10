@@ -51,7 +51,7 @@ class BoundaryLoader:
             path,
             encoding="utf-8-sig",   # removes the invisible BOM at the start of the file
             dtype=dtypes,
-            na_values=list(RAW_NA_TOKENS),
+            na_values=[*RAW_NA_TOKENS, "NaN", "nan", "<NA>"],
             keep_default_na=False,   # only our explicit tokens count as missing
             low_memory=False,
         )
