@@ -1,9 +1,16 @@
 """Boundary CSV loaders preserving raw string identifiers, UTF-8 BOM handling, and source columns."""
 
+import csv
 from pathlib import Path
+
 import pandas as pd
 
-from config import SURVEY_YEARS
+from config import RAW_NA_TOKENS, STACKOVERFLOW_ASSETS, SURVEY_YEARS
+from domain.errors import DatasetNotReadyError, PipelineIntegrityError
+
+# Respondent ID column names used by the different survey editions (2019–2020: "Respondent", later: "ResponseId").
+ID_COLUMN_CANDIDATES: tuple[str, ...] = ("ResponseId", "Respondent", "ResponseID", "response_id")
+SURVEY_YEAR_COLUMN = "survey_year"
 
 
 class BoundaryLoader:
@@ -11,15 +18,72 @@ class BoundaryLoader:
 
     def __init__(self, raw_dir: Path) -> None:
         """Bind boundary loader to the directory containing downloaded raw survey CSVs."""
-        pass
+        self.raw_dir = Path(raw_dir)
+
+    def survey_path(self, survey_year: int) -> Path:
+        """Return the expected on-disk path of one survey edition."""
+        asset = STACKOVERFLOW_ASSETS.get(survey_year)
+        if asset is None:
+            raise DatasetNotReadyError(f"No Stack Overflow survey configured for year {survey_year}")
+        return self.raw_dir / asset.filename
 
     def load_survey_year(self, survey_year: int) -> pd.DataFrame:
         """Load one survey edition using `utf-8-sig`, string ID dtype, and explicit NA tokens."""
-        pass
+        path = self.survey_path(survey_year)
+        if not path.exists() or path.stat().st_size == 0:
+            raise DatasetNotReadyError(
+                f"Survey file for {survey_year} is missing or empty: {path}. Run `fetch` first."
+            )
+
+        # Read the header first, so the ID column can be forced to string (keeps leading zeros, no "1.0").
+        # (csv module, because pandas silently renames duplicate headers to "Name.1").
+        with path.open("r", encoding="utf-8-sig", newline="") as handle:
+            raw_header = next(csv.reader(handle), [])
+        columns = [name.strip() for name in raw_header]
+        duplicated = sorted({c for c in columns if columns.count(c) > 1})
+        if duplicated:
+            raise PipelineIntegrityError(f"Survey {survey_year} has duplicate column names: {duplicated}")
+
+        id_column = next((c for c in ID_COLUMN_CANDIDATES if c in columns), None)
+        dtypes = {name: "string" for name in raw_header if name.strip() == id_column}
+
+        frame = pd.read_csv(
+            path,
+            encoding="utf-8-sig",   # removes the invisible BOM at the start of the file
+            dtype=dtypes,
+            na_values=list(RAW_NA_TOKENS),
+            keep_default_na=False,   # only our explicit tokens count as missing
+            low_memory=False,
+        )
+        frame.columns = columns
+        if id_column is None:
+            # Not an error here: IdentityValidator quarantines rows without an ID later.
+            frame.attrs["missing_id_column"] = True
+
+        if SURVEY_YEAR_COLUMN in frame.columns:
+            raise PipelineIntegrityError(f"Survey {survey_year} already has a '{SURVEY_YEAR_COLUMN}' column")
+        frame.insert(0, SURVEY_YEAR_COLUMN, survey_year)
+        frame.attrs["source_file"] = path.name
+        frame.attrs["id_column"] = id_column
+        return frame
 
     def load_all_surveys(
         self,
         years: tuple[int, ...] = SURVEY_YEARS,
     ) -> tuple[list[pd.DataFrame], dict[int, int]]:
         """Load multiple survey editions and return `(frames, raw_row_counts_by_year)`."""
-        pass
+        frames: list[pd.DataFrame] = []
+        raw_counts: dict[int, int] = {}
+        missing: list[int] = []
+        for year in sorted(set(years)):
+            try:
+                frame = self.load_survey_year(year)
+            except DatasetNotReadyError:
+                missing.append(year)
+                continue
+            frames.append(frame)
+            raw_counts[year] = len(frame)
+
+        if missing:
+            raise DatasetNotReadyError(f"Missing survey files for years: {missing}. Run `fetch` first.")
+        return frames, raw_counts
