@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
 
+from domain.errors import ValidationError
 from domain.models import ProfileQuery, RankingWeights
 from web.dependencies import (
     ServiceContainer,
@@ -14,12 +15,35 @@ from web.dependencies import (
 api_router = APIRouter(prefix="/api/v1", tags=["api"])
 
 
+def _clean_iso(value: str) -> str:
+    """Normalize and validate one ISO 3166-1 alpha-3 country code from the URL."""
+    iso = value.strip().upper()
+    if len(iso) != 3 or not iso.isascii() or not iso.isalpha():
+        raise ValidationError(
+            f"'{value[:24]}' is not a valid country code. Use 3 letters, for example DEU.",
+            details={"field": "country", "value": value[:24]},
+        )
+    return iso
+
+
+def _clean_iso_list(values: list[str], *, minimum: int, maximum: int) -> list[str]:
+    """Normalize, de-duplicate, and bound-check a list of country codes."""
+    isos = list(dict.fromkeys(_clean_iso(v) for v in values if v.strip()))
+    if not minimum <= len(isos) <= maximum:
+        raise ValidationError(
+            f"Choose between {minimum} and {maximum} different countries (got {len(isos)}).",
+            details={"field": "country", "count": len(isos)},
+        )
+    return isos
+
+
 @api_router.get("/status")
 def get_status(
     container: ServiceContainer = Depends(get_container),
 ) -> dict[str, object]:
     """Return raw/processed dataset readiness and latest ETL audit metadata."""
-    pass
+
+    return container.audit.get_system_status()
 
 
 @api_router.get("/catalog")
@@ -27,7 +51,8 @@ def get_catalog(
     container: ServiceContainer = Depends(get_container),
 ) -> dict[str, list[object]]:
     """Return distinct available job roles, languages, countries, education levels, and survey years."""
-    pass
+ 
+    return container.store.get_filter_catalog()
 
 
 @api_router.get("/rankings")
@@ -37,7 +62,8 @@ def get_rankings(
     container: ServiceContainer = Depends(get_container),
 ) -> dict[str, object]:
     """Return 0–100 ranked eligible countries, suppressed country buckets, and provenance vintages."""
-    pass
+   
+    return container.ranking.rank_countries(query, weights)
 
 
 @api_router.get("/rankings/export.csv")
@@ -47,7 +73,13 @@ def export_rankings_csv(
     container: ServiceContainer = Depends(get_container),
 ) -> Response:
     """Stream current filtered country rankings as a downloadable CSV attachment."""
-    pass
+  
+    csv_text = container.ranking.export_rankings_csv(query, weights)
+    return Response(
+        content=csv_text,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="gradatlas-rankings.csv"'},
+    )
 
 
 @api_router.get("/countries/{country_iso}")
@@ -57,7 +89,8 @@ def get_country_dossier(
     container: ServiceContainer = Depends(get_container),
 ) -> object:
     """Return deep Country Career Dossier across experience stages, roles, languages, and degrees."""
-    pass
+    
+    return container.ranking.get_country_dossier(_clean_iso(country_iso), query)
 
 
 @api_router.get("/compare")
@@ -68,7 +101,9 @@ def get_comparison(
     container: ServiceContainer = Depends(get_container),
 ) -> dict[str, object]:
     """Compare 2–4 selected countries across career pay curves, roles, stacks, and sensitivity bounds."""
-    pass
+   
+    isos = _clean_iso_list(country, minimum=2, maximum=4)
+    return container.ranking.compare_countries(isos, query, weights)
 
 
 @api_router.get("/trends")
@@ -78,7 +113,9 @@ def get_trends(
     container: ServiceContainer = Depends(get_container),
 ) -> dict[str, object]:
     """Return 2019–2026 annual market trajectories with explicit null gaps for unmeasured years."""
-    pass
+
+    isos = _clean_iso_list(country, minimum=1, maximum=5) if country else None
+    return container.analytics.get_historical_trends(query, isos)
 
 
 @api_router.get("/analytics/roles")
@@ -88,7 +125,9 @@ def get_roles_analytics(
     container: ServiceContainer = Depends(get_container),
 ) -> dict[str, object]:
     """Return job-role decision matrix ranked by entry-level demand, PPP/Nominal pay, and remote rate."""
-    pass
+
+    iso = _clean_iso(country_iso) if country_iso else None
+    return {"roles": container.analytics.get_role_decision_matrix(query, iso)}
 
 
 @api_router.get("/analytics/languages")
@@ -99,7 +138,9 @@ def get_languages_analytics(
     container: ServiceContainer = Depends(get_container),
 ) -> dict[str, object]:
     """Return programming language entry-level demand versus PPP/Nominal compensation quadrant data."""
-    pass
+
+    iso = _clean_iso(country_iso) if country_iso else None
+    return {"languages": container.analytics.get_language_quadrant(query, iso, top_k)}
 
 
 @api_router.get("/analytics/experience-density")
@@ -109,7 +150,9 @@ def get_experience_density(
     container: ServiceContainer = Depends(get_container),
 ) -> dict[str, object]:
     """Return 2D experience-by-compensation density grid and p25/p50/p75 progression curves."""
-    pass
+    
+    iso = _clean_iso(country_iso) if country_iso else None
+    return container.analytics.get_experience_salary_density(query, iso)
 
 
 @api_router.get("/analytics/education")
@@ -119,7 +162,9 @@ def get_education_payoff(
     container: ServiceContainer = Depends(get_container),
 ) -> dict[str, object]:
     """Return Bachelor's, Master's, Doctoral, and Non-Degree compensation comparisons."""
-    pass
+  
+    iso = _clean_iso(country_iso) if country_iso else None
+    return {"education": container.analytics.get_education_payoff(query, iso)}
 
 
 @api_router.get("/analytics/remote-arbitrage")
@@ -129,7 +174,8 @@ def get_remote_arbitrage(
     container: ServiceContainer = Depends(get_container),
 ) -> dict[str, object]:
     """Return per-country local In-Person versus Fully Remote compensation comparisons."""
-    pass
+   
+    return {"countries": container.analytics.get_remote_arbitrage(query, min_per_group)}
 
 
 @api_router.get("/audit")
@@ -137,7 +183,8 @@ def get_audit_summary(
     container: ServiceContainer = Depends(get_container),
 ) -> dict[str, object]:
     """Return latest ETL reconciliation waterfall, historical runs, and unmatched countries."""
-    pass
+
+    return container.audit.get_audit_dashboard()
 
 
 @api_router.get("/audit/quarantine")
@@ -150,7 +197,14 @@ def get_quarantine_rows(
     container: ServiceContainer = Depends(get_container),
 ) -> dict[str, object]:
     """Return paginated quarantined raw survey records from DuckDB."""
-    pass
+    
+    return container.audit.search_quarantine(
+        run_id=run_id,
+        reason=reason,
+        survey_year=survey_year,
+        limit=limit,
+        offset=offset,
+    )
 
 
 @api_router.post("/admin/ingest")
@@ -159,4 +213,6 @@ def trigger_ingest(
     container: ServiceContainer = Depends(get_container),
 ) -> dict[str, object]:
     """Trigger dataset fetch and ETL ingestion when initializing a fresh local workspace."""
-    pass
+ 
+    summary = container.audit.run_full_ingestion(fetch_missing=fetch_missing)
+    return {"run": summary}
