@@ -1,18 +1,57 @@
 {#
-  Data Engineering Reconciliation & Trust Ledger (web/templates/audit.html)
-  1. Row reconciliation waterfall (Raw = Replays + Quarantined + Kept) and quarantine reason breakdown.
-  2. Compensation integrity summary (FX-recovered salaries, review-flagged outliers, salary coverage).
-  3. 2019–2026 per-year audit table.
-  4. Unmatched `left_only` territories panel.
-  5. Filterable, paginated Quarantine Record Inspector backed by DuckDB (`/api/v1/audit/quarantine`).
+  Data Engineering Pipeline, Reconciliation & Trust Ledger (web/templates/audit.html)
+  1. End-to-end 4-stage pipeline architecture strip: Raw Messy Data -> Vectorized Pandas Cleaning -> DuckDB + Parquet -> Visual Dashboard.
+  2. Live Row Reconciliation Waterfall (Raw = Replays + Quarantined + Kept) and quarantine reason breakdown.
+  3. Compensation integrity summary (FX-recovered salaries, review-flagged outliers, salary coverage).
+  4. Step-by-step messy data examples & vectorized Pandas fixes across all 6 CleaningStep stages.
+  5. 2019–2026 per-year audit table, Database & Parquet storage summary, and unmatched `left_only` territories panel.
+  6. Filterable, paginated Quarantine Record Inspector backed by DuckDB (`/api/v1/audit/quarantine`).
 #}
 {% extends "base.html" %}
-{% block title %}Data Trust & ETL Audit — GradAtlas{% endblock %}
+{% block title %}Data Trust &amp; Pipeline — GradAtlas{% endblock %}
 {% block content %}
 <section id="audit-view" class="view">
-  <h1>Can you trust these numbers?</h1>
-  <p class="note" style="margin:6px 0 0">Every row we removed, and why. <span id="run-note"></span></p>
-  <div class="grid2" style="margin-top:12px">
+  <h1>From messy raw exports to honest numbers</h1>
+  <p class="note" style="margin:6px 0 0;max-width:78ch">The complete GradAtlas pipeline—raw multi-source datasets, every vectorized cleaning fix, DuckDB &amp; Parquet storage, and the visual dashboard—with every removed row accounted for. <span id="run-note"></span></p>
+
+  <h2 style="margin-top:20px">End-to-end data pipeline</h2>
+  <p class="q">Four stages connecting 1.06 GB of broken multi-year CSV, ZIP and Excel files to live interactive charts</p>
+  <div class="ccards">
+    <div class="ccard" style="--c:var(--acc)">
+      <h3><span class="iso">01</span>Raw messy data</h3>
+      <dl>
+        <dt>Stack Overflow</dt><dd>2019–2026<small>8 CSVs · 544,766 raw rows</small></dd>
+        <dt>World Bank WDI</dt><dd>PPP &amp; FX<small>PA.NUS.PPP + PA.NUS.FCRF</small></dd>
+        <dt>World Happiness</dt><dd>2011–2025<small>168 countries · XLSX</small></dd>
+      </dl>
+    </div>
+    <div class="ccard" style="--c:var(--acc2)">
+      <h3><span class="iso">02</span>Pandas cleaning</h3>
+      <dl>
+        <dt>Pipeline</dt><dd>6 Steps<small>Polymorphic CleaningStep(ABC)</small></dd>
+        <dt>Execution</dt><dd>Vectorized<small>Zero Python row loops</small></dd>
+        <dt>Invariant</dt><dd>Hard proof<small>kept + replays + quarantined = raw</small></dd>
+      </dl>
+    </div>
+    <div class="ccard" style="--c:var(--c3)">
+      <h3><span class="iso">03</span>DB &amp; Parquet</h3>
+      <dl>
+        <dt>DuckDB SQL</dt><dd>gradatlas.duckdb<small>PRIMARY KEYs &amp; ACID ledger</small></dd>
+        <dt>Columnar file</dt><dd>Parquet Zstd<small>clean_responses.parquet</small></dd>
+        <dt>Query engine</dt><dd>Polars lazy<small>Reads only needed columns/rows</small></dd>
+      </dl>
+    </div>
+    <div class="ccard" style="--c:var(--c4)">
+      <h3><span class="iso">04</span>Visual dashboard</h3>
+      <dl>
+        <dt>Backend API</dt><dd>FastAPI<small>15 typed /api/v1/* endpoints</small></dd>
+        <dt>Visualizations</dt><dd>15 Charts<small>Apache ECharts · offline ready</small></dd>
+        <dt>Explore live</dt><dd><a href="/">Ranker</a> · <a href="/compare">Compare</a><small><a href="/trends">Trends</a> · <a href="/analytics">Analytics Lab</a></small></dd>
+      </dl>
+    </div>
+  </div>
+
+  <div class="grid2" style="margin-top:20px">
     <div>
       <h2>13 · Row Reconciliation Waterfall</h2>
       <p class="q">Raw → minus replays → minus quarantined = kept</p>
@@ -29,6 +68,63 @@
   <p class="q">What happened to the salary answers before any chart used them</p>
   <div class="kstrip" id="comp-kpi"></div>
 
+  <h2 style="margin-top:24px">Step-by-step cleaning fixes</h2>
+  <p class="q">Real brokenness discovered in the raw exports and the vectorized Pandas operation that resolves each issue</p>
+  <details class="panel" open>
+    <summary>All 6 cleaning stages &amp; raw-to-clean examples <span class="cnt2">16 fixes</span><span class="hint2">click to collapse</span></summary>
+    <div class="inner">
+      <table class="stack" style="min-width:680px">
+        <thead>
+          <tr><th>Stage</th><th>Messy raw problem</th><th>Real raw example</th><th>Vectorized Pandas fix</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td data-l="Stage"><b>0 · BoundaryLoader</b></td>
+            <td data-l="Problem">Hidden UTF-8 BOM in 2025–2026 headers; numeric ID coercion stripping leading zeros; mixed NA tokens</td>
+            <td data-l="Example"><code>\ufeff"ResponseId"</code>, <code>"NA"</code>, <code>"—"</code></td>
+            <td data-l="Fix"><code>pd.read_csv(..., encoding="utf-8-sig", dtype={id_col: "string"}, na_values=...)</code></td>
+          </tr>
+          <tr>
+            <td data-l="Stage"><b>1 · SchemaUnifier</b></td>
+            <td data-l="Problem">8-year schema drift across 2019–2026 (537 distinct raw columns across editions)</td>
+            <td data-l="Example"><code>Respondent</code>→<code>ResponseId</code>, <code>DevType</code>→<code>Role</code>, <code>CompTotal</code>→<code>Compensation</code>, <code>RemoteWork</code>→<code>WorkSetting</code></td>
+            <td data-l="Fix">Per-year canonical mapping into unified columns before <code>pd.concat()</code> while preserving raw source columns</td>
+          </tr>
+          <tr>
+            <td data-l="Stage"><b>2 · ReplayDeduplicator</b></td>
+            <td data-l="Problem">Exact full-row re-exports vs. conflicting duplicate primary keys</td>
+            <td data-l="Example">Identical row twice vs. same <code>(survey_year, response_id)</code> with different salaries</td>
+            <td data-l="Fix">Drop exact replays via <code>df.duplicated()</code>; quarantine all rows in conflicting ID groups via <code>duplicated(subset=..., keep=False)</code></td>
+          </tr>
+          <tr>
+            <td data-l="Stage"><b>3 · IdentityValidator</b></td>
+            <td data-l="Problem">Missing respondent ID, blank country (~33k rows), and non-geographic pseudo-countries</td>
+            <td data-l="Example"><code>Country = NaN</code>, <code>"Nomadic"</code>, <code>"Other Country (Not Listed Above)"</code></td>
+            <td data-l="Fix">Boolean mask extraction to <code>quarantine_rows</code> with exact <code>reason</code> and serialized raw JSON payload</td>
+          </tr>
+          <tr>
+            <td data-l="Stage"><b>4 · ProfileNormalizer</b></td>
+            <td data-l="Problem">String experience bounds, curly vs. straight apostrophes in degrees, 15 remote phrasings + 2020–2021 gap, semicolon multi-roles</td>
+            <td data-l="Example"><code>"Less than 1 year"</code>, <code>"Bachelor’s"</code> vs <code>"Bachelor's"</code>, <code>"Hybrid (leans heavy...)"</code></td>
+            <td data-l="Fix"><code>.str.strip().str.casefold()</code>, <code>.map()</code> to <code>0.5</code>/<code>50.0</code> + <code>pd.cut</code> bands, <code>np.select</code>, 14 canonical roles; unmeasured 2020–2021 remote stays <code>NA</code></td>
+          </tr>
+          <tr>
+            <td data-l="Stage"><b>5 · CompensationNormalizer</b></td>
+            <td data-l="Problem">156 currencies, weekly/monthly/yearly pay, ~13k missing SO USD conversions, broken tokens, and <code>$1</code>/<code>$999M</code> troll outliers</td>
+            <td data-l="Example"><code>"TRY\tTurkish lira"</code> + <code>"Monthly"</code>, <code>"none\tFaroese krona"</code>, <code>$999,999,999</code></td>
+            <td data-l="Fix"><code>.str.extract(r"^([A-Z]{3})")</code> × frequency factor ÷ annual World Bank FX; unknown units or <code>&lt;$1k</code>/<code>&gt;$1M</code> → <code>NaN</code> + <code>review_flag=True</code> (never <code>0</code>)</td>
+          </tr>
+          <tr>
+            <td data-l="Stage"><b>6 · CountryMacroJoiner</b></td>
+            <td data-l="Problem">World Bank 4-row junk header &amp; wide year columns, archived <code>DS57</code> PPP distortion, 39–56 country name mismatches, and macro publication lag</td>
+            <td data-l="Example"><code>"Turkey"</code> ↔ <code>"Turkiye"</code>, <code>"Czech Republic"</code> ↔ <code>"Czechia"</code>, 2026 survey vs. 2025 PPP</td>
+            <td data-l="Fix"><code>skiprows=4</code> + <code>.melt()</code>, compute <code>PA.NUS.PPP / PA.NUS.FCRF</code> (<code>USA=1.0</code>), ISO-3 alias map, <code>≤3 yr</code> carry-forward with source-year tracking, <code>merge(..., how="left", validate="many_to_one", indicator=True)</code></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </details>
+
   <h2 style="margin-top:22px">Per-year audit</h2>
   <div style="overflow-x:auto;margin-top:8px">
     <table class="stack" style="min-width:560px">
@@ -38,6 +134,29 @@
   </div>
 
   <details class="panel" style="margin-top:18px">
+    <summary>Database &amp; Parquet storage architecture <span class="cnt2">DuckDB + Polars</span><span class="hint2">how cleaned data is stored and queried</span></summary>
+    <div class="inner">
+      <table class="stack" style="min-width:560px">
+        <thead><tr><th>Artifact</th><th>Engine</th><th>Contents &amp; Constraints</th><th>Role in Application</th></tr></thead>
+        <tbody>
+          <tr>
+            <td data-l="Artifact"><code>data/processed/gradatlas.duckdb</code></td>
+            <td data-l="Engine">DuckDB (SQL)</td>
+            <td data-l="Contents"><code>audit_runs</code> (<code>PK run_id</code>), <code>quarantine_rows</code> (<code>PK run_id, row_num</code>), <code>country_indicators</code> (<code>PK country_iso, year</code>), <code>clean_responses</code></td>
+            <td data-l="Role">ACID transactional persistence, parameterized SQL quarantine inspection, and DuckDB↔Parquet row-count parity check</td>
+          </tr>
+          <tr>
+            <td data-l="Artifact"><code>data/processed/clean_responses.parquet</code></td>
+            <td data-l="Engine">PyArrow + Polars</td>
+            <td data-l="Contents">Zstd-compressed columnar table (~15 MB vs. 1.06 GB raw CSVs) preserving exact binary dtypes</td>
+            <td data-l="Role"><code>pl.scan_parquet().filter(...).select(...)</code> loads only needed columns and matching rows for sub-20ms medians, IQRs &amp; trends</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </details>
+
+  <details class="panel" style="margin-top:12px">
     <summary>Unmatched territories <span class="cnt2" id="um-n">0</span><span class="hint2">in the survey but not in World Bank or happiness tables (left_only)</span></summary>
     <div class="inner"><table style="min-width:320px"><thead><tr><th>Territory as written in the survey</th></tr></thead><tbody id="um-rows"></tbody></table></div>
   </details>
