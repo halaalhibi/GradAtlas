@@ -1,6 +1,7 @@
 """Central configuration, dataset manifests, and runtime thresholds for GradAtlas."""
 
-from dataclasses import dataclass
+import os
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Self
 
@@ -57,12 +58,26 @@ class AppConfig:
     @classmethod
     def from_env(cls) -> Self:
         """Construct runtime configuration from GRADATLAS_* environment variables with safe defaults."""
-        pass
+        data_dir = os.environ.get("GRADATLAS_DATA_DIR")
+        if data_dir:
+            config = cls.for_data_dir(Path(data_dir))
+        else:
+            config = cls()
+        host = os.environ.get("GRADATLAS_HOST", config.host)
+        port = int(os.environ.get("GRADATLAS_PORT", config.port))
+        return replace(config, host=host, port=port)
 
     @classmethod
     def for_data_dir(cls, base_dir: Path) -> Self:
         """Construct configuration rooted under a custom data directory (e.g., isolated test workspaces)."""
-        pass
+        base_dir = Path(base_dir)
+        processed = base_dir / "processed"
+        return cls(
+            raw_data_dir=base_dir / "raw",
+            processed_data_dir=processed,
+            duckdb_path=processed / "gradatlas.duckdb",
+            parquet_responses_path=processed / "clean_responses.parquet",
+        )
 
 
 STACKOVERFLOW_ASSETS: dict[int, RemoteAsset] = {
