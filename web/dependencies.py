@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from fastapi import Query, Request
 
 from config import AppConfig, DEFAULT_MIN_SAMPLE_SIZE, SURVEY_YEARS
+from domain.errors import GradAtlasError
 from domain.models import MatchMode, PayMode, ProfileQuery, RankingWeights
 from services.analytics_service import AnalyticsService
 from services.audit_service import AuditService
@@ -26,12 +27,31 @@ class ServiceContainer:
 
 def build_container(config: AppConfig | None = None) -> ServiceContainer:
     """Instantiate storage engines and domain services for a given runtime configuration."""
-    pass
+
+    cfg = config if config is not None else AppConfig()
+
+    repo = DuckDBRepository(cfg.duckdb_path, cfg.parquet_responses_path)
+    store = ParquetAnalyticsStore(cfg.parquet_responses_path)
+
+    return ServiceContainer(
+        config=cfg,
+        repo=repo,
+        store=store,
+        ranking=RankingService(store),
+        analytics=AnalyticsService(store),
+        audit=AuditService(cfg, repo, store),
+    )
 
 
 def get_container(request: Request) -> ServiceContainer:
     """Retrieve active ServiceContainer from FastAPI request application state."""
-    pass
+
+    container = getattr(request.app.state, "container", None)
+    if not isinstance(container, ServiceContainer):
+        raise GradAtlasError(
+            "The application services are not initialised. Start the app with create_app()."
+        )
+    return container
 
 
 def parse_profile_query(
@@ -47,7 +67,19 @@ def parse_profile_query(
     min_n: int = Query(default=DEFAULT_MIN_SAMPLE_SIZE),
 ) -> ProfileQuery:
     """Parse and validate career profile URL query parameters into a `ProfileQuery` domain model."""
-    pass
+
+    return ProfileQuery(
+        roles=tuple(role or ()),
+        role_match=role_match,
+        languages=tuple(lang or ()),
+        language_match=lang_match,
+        ed_level=ed_level,
+        exp_band=exp_band,
+        work_mode=work_mode,
+        year_start=year_start,
+        year_end=year_end,
+        min_n=min_n,
+    )
 
 
 def parse_ranking_weights(
@@ -58,4 +90,11 @@ def parse_ranking_weights(
     pay_mode: PayMode = Query(default="ppp"),
 ) -> RankingWeights:
     """Parse and validate priority slider URL query parameters into a `RankingWeights` domain model."""
-    pass
+
+    return RankingWeights(
+        pay_weight=pay_weight,
+        qol_weight=qol_weight,
+        demand_weight=demand_weight,
+        remote_weight=remote_weight,
+        pay_mode=pay_mode,
+    )
