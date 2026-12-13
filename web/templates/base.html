@@ -1,27 +1,116 @@
 {#
-  Base Application Shell Skeleton (web/templates/base.html)
-  Responsibilities:
-  1. HTML5 document head, adaptive dark/light theme initialization, app.css, and Apache ECharts script.
-  2. Top navigation bar (Ranker, Compare, Trends, Analytics Lab, Data Trust), theme toggle, and Share Link button.
-  3. Data Provenance Banner disclosing active Stack Overflow, World Bank PPP, and World Happiness vintage years.
-  4. Persistent Career Profile Bar (Target Job Roles, Tech Stack + ANY/ALL mode, Experience Band, Degree, Work Mode, Year range, min_n).
-  5. Block `content` for active view template and block `scripts` for page-specific ES6 controller module.
+  Base Application Shell (web/templates/base.html)
+  1. HTML5 head, saved light/dark theme, app.css, fonts and the local Apache ECharts + world map scripts.
+  2. Top navigation bar (Ranker, Compare, Trends, Analytics Lab, Data Trust), theme toggle and Share Link button.
+  3. Data Provenance pill showing the Stack Overflow, World Bank PPP and World Happiness years in use.
+  4. Persistent Career Profile Bar (roles, languages + ANY/ALL, experience, degree, work mode, years, min_n).
+  5. Block `content` for each page (friendly error view by default) and block `scripts` for the page module.
   6. Shared slide-over Country Career Dossier Drawer (`<aside id="country-dossier-drawer">`).
 #}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{% block title %}GradAtlas{% endblock %}</title>
+  <script>
+    try {
+      const savedTheme = localStorage.getItem("gradatlas-theme");
+      if (savedTheme === "dark" || savedTheme === "light") document.documentElement.dataset.theme = savedTheme;
+    } catch (e) {}
+  </script>
   <link rel="stylesheet" href="/static/css/app.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Cstyle%3E.i%7Bstroke%3A%231d2f4f%7D.f%7Bfill%3A%231d2f4f%7D.a%7Bfill%3A%239b4d6b%3Bstroke%3A%239b4d6b%7D%40media%28prefers-color-scheme%3Adark%29%7B.i%7Bstroke%3A%23f8edeb%7D.f%7Bfill%3A%23f8edeb%7D.a%7Bfill%3A%238ecae6%3Bstroke%3A%238ecae6%7D%7D%3C/style%3E%3Cpath%20class%3D%22i%22%20d%3D%22M50%208L88%2046L50%2084L12%2046Z%22%20fill%3D%22none%22%20stroke-width%3D%228%22%20stroke-linejoin%3D%22round%22/%3E%3Cpath%20class%3D%22a%22%20d%3D%22M50%2022L58%2046H42Z%22%20stroke-width%3D%223%22%20stroke-linejoin%3D%22round%22/%3E%3Cpath%20class%3D%22i%22%20d%3D%22M50%2070L58%2046H42Z%22%20fill%3D%22none%22%20stroke-width%3D%225%22%20stroke-linejoin%3D%22round%22/%3E%3Cpath%20class%3D%22i%22%20d%3D%22M88%2046V74%22%20stroke-width%3D%226%22%20stroke-linecap%3D%22round%22/%3E%3Crect%20class%3D%22f%22%20x%3D%2282%22%20y%3D%2272%22%20width%3D%2212%22%20height%3D%2218%22%20rx%3D%223%22/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gilda+Display&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
 </head>
 <body>
-  <!-- Skeleton placeholder: Top Navigation, Provenance Banner, and Persistent Career Profile Bar -->
-  <main id="app-main">
-    {% block content %}{% endblock %}
+  <div id="boot" class="spin" role="status" aria-live="polite">
+    <svg class="cmp" width="76" height="76" viewBox="0 0 100 100" fill="none" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M50 8L88 46L50 84L12 46Z" stroke="currentColor" stroke-width="5"/><g class="ndl"><path d="M50 22L58 46H42Z" fill="var(--acc)" stroke="var(--acc)" stroke-width="3"/><path d="M50 70L58 46H42Z" stroke="currentColor" stroke-width="3.5"/></g><circle cx="50" cy="46" r="4" fill="currentColor"/><path d="M88 46V74" stroke="currentColor" stroke-width="4"/><rect x="83" y="72" width="10" height="16" rx="3" fill="currentColor"/></svg>
+    <p class="boot-title">Finding your direction</p>
+    <div class="lbar"><i></i></div>
+  </div>
+
+  <header>
+    <div class="wrap">
+      <div class="nav">
+        <a class="logo" href="/"><svg width="32" height="32" viewBox="0 0 100 100" fill="none" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M50 8L88 46L50 84L12 46Z" stroke="currentColor" stroke-width="7"/><path d="M50 22L58 46H42Z" fill="var(--acc)" stroke="var(--acc)" stroke-width="3"/><path d="M50 70L58 46H42Z" stroke="currentColor" stroke-width="4"/><circle cx="50" cy="46" r="4.5" fill="currentColor"/><path d="M88 46V74" stroke="currentColor" stroke-width="5"/><rect x="82" y="72" width="12" height="18" rx="3" fill="currentColor"/></svg>GradAtlas</a>
+        <nav class="row" aria-label="Pages">
+          <span class="ind" aria-hidden="true"></span>
+          <a href="/"{% if active == "ranker" %} aria-current="page"{% endif %}>Ranker</a>
+          <a href="/compare"{% if active == "compare" %} aria-current="page"{% endif %}>Compare</a>
+          <a href="/trends"{% if active == "trends" %} aria-current="page"{% endif %}>Trends</a>
+          <a href="/analytics"{% if active == "analytics" %} aria-current="page"{% endif %}>Analytics Lab</a>
+          <a href="/audit"{% if active == "audit" %} aria-current="page"{% endif %}>Data Trust</a>
+        </nav>
+        <div class="acts">
+          <button type="button" class="icon" id="theme" aria-label="Switch between light and dark theme" title="Light / dark"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="i-sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="i-moon"><path d="M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a6.5 6.5 0 0 0 11 11z"/></svg></button>
+          <button type="button" class="icon" id="share" aria-label="Copy share link" title="Copy share link"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="i-link"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7.1-7.1l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7.1 7.1l1.7-1.7"/></svg><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="i-check"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
+        </div>
+      </div>
+      <div class="bar" id="profile"{% if active == "audit" or error or (status and not status.ready) %} hidden{% endif %}>
+        <details class="ms" id="ms-role"><summary><span class="k">Roles</span><span class="v">Any</span></summary><div class="pop"></div></details>
+        <details class="ms" id="ms-lang"><summary><span class="k">Languages</span><span class="v">Any</span></summary><div class="pop"></div></details>
+        <label class="fp"><span class="k">Experience</span><select id="f-exp"><option value="">Any</option><option value="0-2">New Grad (0–2 yrs)</option><option value="3-5">Junior (3–5 yrs)</option><option value="6-10">Mid-Level (6–10 yrs)</option><option value="10+">Senior+ (10+ yrs)</option></select></label>
+        <label class="fp"><span class="k">Education</span><select id="f-ed"><option value="">Any</option><option value="bachelors">Bachelor's</option><option value="masters">Master's</option><option value="doctoral">Doctoral</option><option value="non_degree">Self-taught</option><option value="professional">Associate</option></select></label>
+        <label class="fp"><span class="k">Work mode</span><select id="f-wm"><option value="">Any</option><option value="remote">Fully Remote</option><option value="hybrid">Hybrid</option><option value="in_person">In-Person</option></select></label>
+        <span class="fp" role="group" aria-label="Survey years"><span class="k">Years</span><select id="f-ys" aria-label="From year">{% for y in range(2019, 2027) %}<option{% if y == 2024 %} selected{% endif %}>{{ y }}</option>{% endfor %}</select><span class="dash" aria-hidden="true">–</span><select id="f-ye" aria-label="To year">{% for y in range(2019, 2027) %}<option{% if y == 2026 %} selected{% endif %}>{{ y }}</option>{% endfor %}</select></span>
+        <label class="fp"><span class="k">Min. answers</span><input id="f-minn" type="number" inputmode="numeric" min="1" max="10000" value="30"></label>
+      </div>
+      <div class="meta"><span class="pill" id="prov"></span><span class="err" id="f-err" role="alert"></span></div>
+    </div>
+  </header>
+
+  <main id="app-main" class="wrap">
+    {% block content %}
+    {% if error %}
+    <section id="errview" class="state lost">
+      <svg class="cmp" width="76" height="76" viewBox="0 0 100 100" fill="none" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M50 8L88 46L50 84L12 46Z" stroke="currentColor" stroke-width="5"/><g class="ndl"><path d="M50 22L58 46H42Z" fill="var(--acc)" stroke="var(--acc)" stroke-width="3"/><path d="M50 70L58 46H42Z" stroke="currentColor" stroke-width="3.5"/></g><circle cx="50" cy="46" r="4" fill="currentColor"/><path d="M88 46V74" stroke="currentColor" stroke-width="4"/><rect x="83" y="72" width="10" height="16" rx="3" fill="currentColor"/></svg>
+      <p class="ttl">{{ error.title }}</p>
+      <p class="sub">{{ error.hint }}</p>
+      {% set fields = error.details.fields if error.details and error.details.fields else [] %}
+      {% if fields %}
+      <div class="codes">{% for f in fields[:4] %}<code>{{ f.field }} · {{ f.message }}</code>{% endfor %}</div>
+      {% endif %}
+      <div class="btns">
+        {% if error.status >= 500 %}<button type="button" class="btn-p" onclick="location.reload()">Try again</button>{% endif %}
+        <button type="button"{% if error.status < 500 %} class="btn-p"{% endif %} onclick="location.href='/'">Back to Ranker</button>
+      </div>
+    </section>
+    {% endif %}
+    {% endblock %}
+    <section id="client-state" class="state lost" hidden>
+      <svg class="cmp" width="76" height="76" viewBox="0 0 100 100" fill="none" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M50 8L88 46L50 84L12 46Z" stroke="currentColor" stroke-width="5"/><g class="ndl"><path d="M50 22L58 46H42Z" fill="var(--acc)" stroke="var(--acc)" stroke-width="3"/><path d="M50 70L58 46H42Z" stroke="currentColor" stroke-width="3.5"/></g><circle cx="50" cy="46" r="4" fill="currentColor"/><path d="M88 46V74" stroke="currentColor" stroke-width="4"/><rect x="83" y="72" width="10" height="16" rx="3" fill="currentColor"/></svg>
+      <p class="ttl" id="e-ttl"></p>
+      <p class="sub" id="e-sub"></p>
+      <div class="codes" id="e-codes"></div>
+      <div class="btns" id="e-btns"></div>
+    </section>
+    <p class="note" id="status" role="status"></p>
   </main>
-  <aside id="country-dossier-drawer" aria-hidden="true"></aside>
+  <div class="scrim" id="scrim" hidden></div>
+  <aside id="country-dossier-drawer" class="drawer" aria-label="Country career dossier" aria-hidden="true">
+    <div class="row" style="justify-content:space-between"><h1 id="d-name">Country</h1><button type="button" id="d-close" aria-label="Close profile">✕</button></div>
+    <p class="q" id="d-sub"></p>
+    <div class="kpis" id="d-kpis"></div>
+    <h2>3 · Country Experience Pay Progression</h2>
+    <p class="q">Median PPP and nominal by experience · IQR in the tooltip</p>
+    <div class="fig" style="height:300px"><div id="c-exp"></div></div>
+    <div class="grid2">
+      <div><h3>Top roles</h3><table><tbody id="d-roles"></tbody></table></div>
+      <div><h3>Top languages</h3><table><tbody id="d-langs"></tbody></table></div>
+    </div>
+  </aside>
+
+  <script src="/static/vendor/echarts.min.js"></script>
+  <script src="/static/vendor/world.js"></script>
+  <script>
+    window.addEventListener("load", () => {
+      const boot = document.getElementById("boot");
+      if (!boot) return;
+      boot.classList.add("done");
+      setTimeout(() => boot.remove(), 500);
+    });
+  </script>
   {% block scripts %}{% endblock %}
 </body>
 </html>

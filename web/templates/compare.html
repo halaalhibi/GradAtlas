@@ -1,17 +1,49 @@
 {#
-  Head-to-Head Country Showdown View Skeleton (web/templates/compare.html)
-  Responsibilities:
-  1. Multi-country selector (2 to 4 finalist countries).
-  2. Side-by-side Country KPI comparison cards (Match Score, Median PPP & Nominal + IQR, Happiness, Remote %, Coverage %).
-  3. ECharts Career Pay Progression Curve (0 -> 20+ yrs pro experience with IQR ribbons per country).
-  4. ECharts Job Role & Tech Stack market-share comparison bars.
-  5. Remote Work Denominator & Missing-Data Sensitivity Bounds table proving whether missing answers can flip rankings.
+  Head-to-Head Country Showdown View (web/templates/compare.html)
+  1. Country chips with "+ Add country" (2 to 4 countries).
+  2. Side-by-side KPI cards (Match Score, Median PPP & Nominal + IQR, Happiness, Remote %, Coverage %).
+  3. ECharts Career Pay Progression Curve by experience band with IQR ribbons per country.
+  4. ECharts Job Role & Tech Stack share bars.
+  5. Remote work sensitivity bounds chart and table: can missing answers flip the order?
 #}
 {% extends "base.html" %}
 {% block title %}Compare Countries — GradAtlas{% endblock %}
 {% block content %}
-<section id="compare-view">
-  <!-- Skeleton placeholder: Country picker, comparison cards, ECharts panels, and sensitivity bounds -->
+<section id="compare-view" class="view">
+  <h1>Compare countries head to head</h1>
+  <p class="note" style="margin:6px 0 0">Add 2 to 4 countries.</p>
+  <div class="row" id="cmp-pick" role="group" aria-label="Countries to compare" style="margin-top:12px"></div>
+  <p class="err" id="cmp-msg" role="alert"></p>
+  <div class="ccards" id="cmp-cards"></div>
+
+  <div class="grid2">
+    <div>
+      <h2>4 · Career Pay Progression Curve</h2>
+      <p class="q">Median PPP by experience · shaded band = middle 50% (IQR) · hover a legend name to highlight</p>
+      <div class="fig"><div id="c-curve"></div></div>
+    </div>
+    <div>
+      <div class="row" style="justify-content:space-between;align-items:start">
+        <div><h2>5 · Job Role &amp; Stack Share Showdown</h2><p class="q">Share of developers, 0–100%</p></div>
+        <div class="row" role="group" aria-label="Show" id="share-k">
+          <button type="button" data-k="roles" aria-pressed="true">Roles</button>
+          <button type="button" data-k="langs" aria-pressed="false">Languages</button>
+        </div>
+      </div>
+      <div class="fig"><div id="c-share"></div></div>
+    </div>
+  </div>
+
+  <h2 style="margin-top:24px">6 · Remote Flexibility &amp; Sensitivity Bounds</h2>
+  <p class="q">Bar = measured rate · whisker = range if every missing answer went one way or the other</p>
+  <div class="fig" style="height:280px"><div id="c-remote"></div></div>
+  <div style="overflow-x:auto;margin-top:10px">
+    <table style="min-width:640px">
+      <thead><tr><th>Country</th><th class="n">Measured remote %</th><th class="n">Answered / all</th><th class="n">If every missing said no</th><th class="n">If every missing said yes</th><th>Could missing answers flip the order?</th></tr></thead>
+      <tbody id="sens-rows"></tbody>
+    </table>
+  </div>
+  <p class="note" id="sens"></p>
 </section>
 {% endblock %}
 {% block scripts %}

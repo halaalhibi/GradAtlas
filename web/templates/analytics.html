@@ -1,18 +1,58 @@
 {#
-  Job Role, Tech Stack, Degree Payoff & Global Market Lab Skeleton (web/templates/analytics.html)
-  Responsibilities:
-  1. Scope switcher (Global Market vs. Specific Country scope) so students can explore "Which job & stack should I target?".
-  2. Job Role Decision Matrix (14 canonical roles: Entry-Level 0–2 yr Hiring Share vs. Median PPP/Nominal Pay + Top Languages).
-  3. Programming Language Pay-vs-Entry-Volume Quadrant Scatter chart.
-  4. Experience x Compensation 2D Density Heatmap + p25 / p50 / p75 percentile curves.
-  5. Education Degree Payoff chart (Bachelor's vs. Master's vs. Doctoral vs. Self-Taught overall and by Job Role).
-  6. Remote Arbitrage chart (Local In-Person vs. Fully Remote compensation inside each country).
+  Job Role, Tech Stack, Degree Payoff & Market Lab (web/templates/analytics.html)
+  1. Scope switcher (Global market vs. one country).
+  2. Job Role Decision Matrix (new-grad share vs. median pay, bubble = answers).
+  3. Programming language pay vs. entry volume quadrant.
+  4. Experience x salary density heatmap + p25 / p50 / p75 curves.
+  5. Degree payoff (overall and by job role).
+  6. Remote arbitrage (local in-person vs. fully remote pay inside each country).
 #}
 {% extends "base.html" %}
 {% block title %}Career & Market Analytics Lab — GradAtlas{% endblock %}
 {% block content %}
-<section id="analytics-view">
-  <!-- Skeleton placeholder: Scope selector and 5 analytical ECharts/table panels -->
+<section id="analytics-view" class="view">
+  <h1>Which role, stack and degree pay off?</h1>
+  <div class="row" style="margin-top:14px">
+    <div class="row" role="group" aria-label="Scope" id="an-scope">
+      <button type="button" data-k="global" aria-pressed="true">Global market</button>
+      <button type="button" data-k="country" aria-pressed="false">One country</button>
+    </div>
+    <label id="an-cwrap" hidden><span class="k" style="color:var(--mut);font-size:13.5px">Country</span><select id="an-country"></select></label>
+    <span class="note" id="an-scope-note">Charts 8–11 use every country in the survey.</span>
+  </div>
+
+  <div class="grid2" style="margin-top:16px">
+    <div>
+      <h2>8 · Job Role Decision Matrix</h2>
+      <p class="q">X = share of new grads · Y = median pay · bubble = answers</p>
+      <div class="fig" style="height:440px"><div id="c-roles"></div></div>
+    </div>
+    <div>
+      <h2>9 · Tech Stack Pay vs. Entry Volume</h2>
+      <p class="q">Dashed medians split languages into four quadrants</p>
+      <div class="fig" style="height:440px"><div id="c-langs"></div></div>
+    </div>
+    <div>
+      <h2>10 · Experience × Salary Density</h2>
+      <p class="q">Darker = more developers · lines are p25, p50, p75</p>
+      <div class="fig" style="height:440px"><div id="c-heat"></div></div>
+      <p class="note" id="pct"></p>
+    </div>
+    <div>
+      <div class="row" style="justify-content:space-between;align-items:start">
+        <div><h2>11 · Degree Payoff</h2><p class="q" id="edu-q">Median PPP and nominal by highest degree · n and IQR in the tooltip</p></div>
+        <div class="row" role="group" aria-label="Degree view" id="edu-k">
+          <button type="button" data-k="all" aria-pressed="true">Overall</button>
+          <button type="button" data-k="role" aria-pressed="false">By job role</button>
+        </div>
+      </div>
+      <div class="fig" style="height:440px"><div id="c-edu"></div></div>
+    </div>
+  </div>
+
+  <h2 style="margin-top:24px">12 · Local In-Person vs. Fully Remote Arbitrage</h2>
+  <p class="q">Median PPP pay, sorted by remote premium</p>
+  <div class="fig" style="height:560px"><div id="c-arb"></div></div>
 </section>
 {% endblock %}
 {% block scripts %}

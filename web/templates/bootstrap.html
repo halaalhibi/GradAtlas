@@ -1,14 +1,59 @@
 {#
-  Dataset Bootstrap Screen Skeleton (web/templates/bootstrap.html)
-  Responsibilities:
-  1. Displayed gracefully (zero 500 crash) when DuckDB / Parquet processed artifacts do not exist yet.
-  2. Shows checklist of detected raw files in `data/raw/` and processed store status.
-  3. Provides a 1-click "Fetch & Ingest Datasets" action (`POST /api/v1/admin/ingest`) and CLI command reference.
+  Dataset Bootstrap Screen (web/templates/bootstrap.html)
+  1. Shown instead of a page (no 500 crash) when the DuckDB / Parquet processed data does not exist yet.
+  2. Lists every raw file expected in `data/raw/` and the processed store status.
+  3. One-click "Fetch & Ingest Datasets" button (`POST /api/v1/admin/ingest`) and the CLI command.
 #}
 {% extends "base.html" %}
 {% block title %}Initialize Dataset — GradAtlas{% endblock %}
 {% block content %}
-<section id="bootstrap-screen">
-  <!-- Skeleton placeholder: Setup card, raw file status list, and ingestion trigger -->
+<section id="bootstrap-screen" class="state spin">
+  <svg class="cmp" width="76" height="76" viewBox="0 0 100 100" fill="none" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M50 8L88 46L50 84L12 46Z" stroke="currentColor" stroke-width="5"/><g class="ndl"><path d="M50 22L58 46H42Z" fill="var(--acc)" stroke="var(--acc)" stroke-width="3"/><path d="M50 70L58 46H42Z" stroke="currentColor" stroke-width="3.5"/></g><circle cx="50" cy="46" r="4" fill="currentColor"/><path d="M88 46V74" stroke="currentColor" stroke-width="4"/><rect x="83" y="72" width="10" height="16" rx="3" fill="currentColor"/></svg>
+  <p class="ttl">Preparing the atlas</p>
+  <p class="sub">The cleaned dataset is not ready yet. Fetch the raw files and run the cleaning once.</p>
+  {% if status and status.raw %}
+  <div class="setup-list">
+    {% for f in status.raw.files %}
+    <div><span class="{{ 'ok' if f.present else 'no' }}">{{ '✓' if f.present else '✕' }}</span><code>data/raw/{{ f.filename }}</code><em>{{ 'found' if f.present else 'missing' }}</em></div>
+    {% endfor %}
+    <div><span class="{{ 'ok' if status.processed and status.processed.ready else 'no' }}">{{ '✓' if status.processed and status.processed.ready else '✕' }}</span><code>data/processed/</code><em>{{ 'ready' if status.processed and status.processed.ready else 'not built yet' }}</em></div>
+  </div>
+  {% endif %}
+  <p class="sub">Or in a terminal: <code>python cli.py ingest --fetch</code></p>
+  <div class="btns">
+    <button type="button" class="btn-p" id="ingest-btn">Fetch &amp; Ingest Datasets</button>
+  </div>
+  <p class="err" id="ingest-err" role="alert"></p>
 </section>
+{% endblock %}
+{% block scripts %}
+<script type="module">
+  const button = document.getElementById("ingest-btn");
+  const message = document.getElementById("ingest-err");
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    message.textContent = "";
+    button.textContent = "Fetching and cleaning… this can take a few minutes";
+    try {
+      const response = await fetch("/api/v1/admin/ingest?fetch_missing=true", {
+        method: "POST",
+        headers: { Accept: "application/json" },
+      });
+      if (!response.ok) {
+        let text = "The ingestion did not finish.";
+        try {
+          const body = await response.json();
+          if (body && body.error && body.error.message) text = body.error.message;
+        } catch (e) {}
+        throw new Error(text);
+      }
+      button.textContent = "Done. Opening the page…";
+      setTimeout(() => location.reload(), 700);
+    } catch (err) {
+      message.textContent = err.message || "The ingestion did not finish.";
+      button.disabled = false;
+      button.textContent = "Try again";
+    }
+  });
+</script>
 {% endblock %}
