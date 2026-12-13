@@ -14,7 +14,13 @@ def render_ranker_page(
     container: ServiceContainer = Depends(get_container),
 ) -> Response:
     """Render the Personal Country Ranker and Country Career Dossier view."""
-    pass
+  
+    templates = request.app.state.templates
+    status = container.audit.get_system_status()
+    context = {"active": "ranker", "status": status}
+    if not status["ready"]:
+        return templates.TemplateResponse(request, "bootstrap.html", context)
+    return templates.TemplateResponse(request, "ranker.html", context)
 
 
 @pages_router.get("/compare")
@@ -23,7 +29,13 @@ def render_compare_page(
     container: ServiceContainer = Depends(get_container),
 ) -> Response:
     """Render the 2–4 Country Head-to-Head Showdown view."""
-    pass
+  
+    templates = request.app.state.templates
+    status = container.audit.get_system_status()
+    context = {"active": "compare", "status": status}
+    if not status["ready"]:
+        return templates.TemplateResponse(request, "bootstrap.html", context)
+    return templates.TemplateResponse(request, "compare.html", context)
 
 
 @pages_router.get("/trends")
@@ -32,7 +44,13 @@ def render_trends_page(
     container: ServiceContainer = Depends(get_container),
 ) -> Response:
     """Render the 2019–2026 Historical Market Trajectory view."""
-    pass
+ 
+    templates = request.app.state.templates
+    status = container.audit.get_system_status()
+    context = {"active": "trends", "status": status}
+    if not status["ready"]:
+        return templates.TemplateResponse(request, "bootstrap.html", context)
+    return templates.TemplateResponse(request, "trends.html", context)
 
 
 @pages_router.get("/analytics")
@@ -41,7 +59,13 @@ def render_analytics_page(
     container: ServiceContainer = Depends(get_container),
 ) -> Response:
     """Render the Job Role, Tech Stack, Degree Payoff, and Remote Arbitrage Lab view."""
-    pass
+  
+    templates = request.app.state.templates
+    status = container.audit.get_system_status()
+    context = {"active": "analytics", "status": status}
+    if not status["ready"]:
+        return templates.TemplateResponse(request, "bootstrap.html", context)
+    return templates.TemplateResponse(request, "analytics.html", context)
 
 
 @pages_router.get("/audit")
@@ -50,4 +74,10 @@ def render_audit_page(
     container: ServiceContainer = Depends(get_container),
 ) -> Response:
     """Render the Data Engineering Reconciliation and Quarantine Trust Ledger view."""
-    pass
+  
+    templates = request.app.state.templates
+    status = container.audit.get_system_status()
+    context = {"active": "audit", "status": status}
+    if not status["ready"]:
+        return templates.TemplateResponse(request, "bootstrap.html", context)
+    return templates.TemplateResponse(request, "audit.html", context)
