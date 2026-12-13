@@ -1,18 +1,89 @@
 {#
-  Personal Country Ranker View Skeleton (web/templates/ranker.html)
-  Responsibilities:
-  1. Priority Sliders card (Pay, Quality of Life, Stack Job Market Size, Remote Flexibility) + Local PPP <-> Nominal USD toggle + 1-click Student Presets.
-  2. Summary KPI strip (Eligible Countries, Total Matching Developers, Measured Salaries, Global Pooled Mean & Median).
-  3. ECharts Ranked Country Leaderboard (0 baseline, IQR & n tooltips, click bar -> open Country Dossier).
-  4. ECharts Nominal USD vs. PPP Purchasing-Power Reality Check comparison panel.
-  5. Sortable Ranked Country Table + CSV export button.
-  6. Collapsible Suppressed Countries panels ("Insufficient Sample < min_n" and "Incomplete Macro Data").
+  Personal Country Ranker View (web/templates/ranker.html)
+  1. Priority card (Pay, Quality of Life, Job Demand, Remote) with drag-to-order, sliders, PPP <-> Nominal toggle and student presets.
+  2. Summary KPI strip (eligible countries, matching developers, measured salaries, global median and pooled mean).
+  3. ECharts Country Match Score leaderboard (0 baseline, n labels, pillar + IQR tooltip, click -> Country Dossier) and world map.
+  4. ECharts Nominal USD vs. PPP reality check.
+  5. Sortable ranked country table + CSV export.
+  6. Collapsible "Insufficient sample" and "Incomplete macro data" panels.
 #}
 {% extends "base.html" %}
 {% block title %}Country Ranker — GradAtlas{% endblock %}
 {% block content %}
-<section id="ranker-view">
-  <!-- Skeleton placeholder: Priority controls, ECharts containers, ranked table, and suppressed buckets -->
+<section id="ranker-view" class="view">
+  <h1>Where should I go after graduation?</h1>
+  <p class="note" style="margin:6px 0 0;max-width:70ch">Order what matters to you and countries re-rank live. Click a bar or a country to open its profile.</p>
+  <div class="kstrip" id="kpi" aria-label="Summary"></div>
+
+  <div class="top" style="margin-top:16px">
+    <div class="card">
+      <h2>Your priorities</h2>
+      <p class="q">Drag to reorder or use the arrows · sliders fine-tune each weight.</p>
+      <ol class="prio" id="prio"></ol>
+      <h3 style="margin:16px 0 8px">Student presets</h3>
+      <div class="row" id="presets">
+        <button type="button" data-p="0">Balanced Grad</button>
+        <button type="button" data-p="1">Max Local Lifestyle</button>
+        <button type="button" data-p="2">Max USD Savings</button>
+        <button type="button" data-p="3">Remote-First</button>
+      </div>
+      <h3 style="margin:16px 0 8px">Salary shown as</h3>
+      <div class="row" role="group" aria-label="Pay mode" id="paymode">
+        <button type="button" data-m="ppp" aria-pressed="true">PPP</button>
+        <button type="button" data-m="nominal" aria-pressed="false">Nominal USD</button>
+      </div>
+    </div>
+    <div>
+      <h2>1 · Country Match Score Leaderboard</h2>
+      <p class="q">0–100 · each bar labelled with its sample size · hover for the 4-pillar breakdown</p>
+      <div class="fig" id="race-box" style="height:560px"><div id="c-race"></div></div>
+    </div>
+  </div>
+
+  <div class="row" style="justify-content:space-between;margin-top:28px">
+    <div><h2>World view of the same ranking</h2><p class="q">Hover a country and the scale points to its value</p></div>
+    <div class="row" role="group" aria-label="Map metric" id="metric">
+      <button type="button" data-k="score" aria-pressed="true">Match score</button>
+      <button type="button" data-k="pay" aria-pressed="false">Median pay</button>
+      <button type="button" data-k="happy" aria-pressed="false">Happiness</button>
+    </div>
+  </div>
+  <div class="fig" style="height:460px"><div id="c-map"></div></div>
+
+  <h2 style="margin-top:28px">2 · Nominal USD vs. PPP Reality Check</h2>
+  <p class="q">The same median salary before and after cost of living · top 15 eligible countries</p>
+  <div class="fig" style="height:600px"><div id="c-ppp"></div></div>
+
+  <div class="hrow" style="margin-top:28px">
+    <div><h2>Ranked country table</h2><p class="q">Click a column to sort · click a row to open the country profile</p></div>
+    <button type="button" class="dl" id="csv" title="Download the ranking as a CSV file"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Download CSV</button>
+  </div>
+  <div style="overflow-x:auto;margin-top:6px">
+    <table style="min-width:720px" id="rtab">
+      <thead><tr>
+        <th class="n">#</th>
+        <th class="sortable" data-k="name">Country</th>
+        <th class="n sortable" data-k="score">Match score</th>
+        <th class="n sortable" data-k="ppp">Median PPP</th>
+        <th class="n sortable" data-k="usd">Median nominal</th>
+        <th class="n sortable" data-k="happy">Happiness</th>
+        <th class="n sortable" data-k="remote">Remote %</th>
+        <th class="n sortable" data-k="n">Measured n</th>
+      </tr></thead>
+      <tbody id="rrows"></tbody>
+    </table>
+  </div>
+
+  <h2 style="margin-top:28px">Countries not ranked</h2>
+  <p class="q">Shown openly so nothing disappears without a reason</p>
+  <details class="panel" id="sp-ins">
+    <summary>Insufficient sample <span class="cnt2" id="sp-ins-n">0</span><span class="hint2" id="sp-ins-h"></span></summary>
+    <div class="inner"><table style="min-width:480px"><thead><tr><th>Country</th><th class="n">Measured salaries</th><th class="n">All answers</th></tr></thead><tbody id="sp-ins-rows"></tbody></table></div>
+  </details>
+  <details class="panel" id="sp-mac">
+    <summary>Incomplete macro data <span class="cnt2" id="sp-mac-n">0</span><span class="hint2">missing World Bank PPP or happiness figures</span></summary>
+    <div class="inner"><table style="min-width:480px"><thead><tr><th>Country</th><th>What is missing</th><th class="n">All answers</th></tr></thead><tbody id="sp-mac-rows"></tbody></table></div>
+  </details>
 </section>
 {% endblock %}
 {% block scripts %}

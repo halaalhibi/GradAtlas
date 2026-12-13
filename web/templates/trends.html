@@ -1,15 +1,34 @@
 {#
-  2019–2026 Historical Market Trajectory View Skeleton (web/templates/trends.html)
-  Responsibilities:
-  1. Country & Metric selector (Median PPP Salary, Median Nominal Salary, Remote Flexible %, Role/Stack Adoption %).
-  2. ECharts 2019–2026 multi-series trajectory chart rendering explicit visual line breaks (`null` gaps) when questions were omitted (2020–2021 RemoteWork) or country-year sample fell below `min_n`.
-  3. Year-over-year delta summary table with sample sizes (`n`) and macro vintage notes per year.
+  2019–2026 Historical Market Trajectory View (web/templates/trends.html)
+  1. Country chips (up to 5) and metric toggle (Median PPP, Median Nominal, Remote Flexible %, Stack Adoption %).
+  2. ECharts 2019–2026 lines with honest `null` gaps when a question was not asked (2020–2021 remote work) or n < min_n.
+  3. Year-over-year table with sample sizes (`n`).
 #}
 {% extends "base.html" %}
 {% block title %}2019–2026 Market Trends — GradAtlas{% endblock %}
 {% block content %}
-<section id="trends-view">
-  <!-- Skeleton placeholder: Series controls, gap-aware ECharts timeline, and annual summary table -->
+<section id="trends-view" class="view">
+  <h1>How have things changed since 2019?</h1>
+  <div class="row" style="justify-content:space-between;margin-top:12px">
+    <div class="row" id="tr-pick" role="group" aria-label="Countries"></div>
+    <div class="row" role="group" aria-label="Metric" id="tr-k">
+      <button type="button" data-k="ppp" aria-pressed="true">Median PPP</button>
+      <button type="button" data-k="usd" aria-pressed="false">Median Nominal</button>
+      <button type="button" data-k="remote" aria-pressed="false">Remote Flexible %</button>
+      <button type="button" data-k="adopt" aria-pressed="false">Stack Adoption %</button>
+    </div>
+  </div>
+  <p class="err" id="tr-msg" role="alert"></p>
+
+  <h2 style="margin-top:6px">7 · 2019–2026 Market Trajectory</h2>
+  <p class="q">Gaps are honest: no data that year (remote work was not asked in 2020–2021). Dashed line is the global series.</p>
+  <div class="fig" style="height:440px"><div id="c-trend"></div></div>
+
+  <h2 style="margin-top:26px">Year-over-year changes</h2>
+  <p class="q" id="yoy-q">Value, change from the year before, and answers behind it</p>
+  <div style="overflow-x:auto;margin-top:6px">
+    <table class="yoy" style="min-width:720px"><thead id="yoy-head"></thead><tbody id="yoy-rows"></tbody></table>
+  </div>
 </section>
 {% endblock %}
 {% block scripts %}
