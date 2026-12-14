@@ -1,31 +1,90 @@
 """Integration and invariant tests for the polymorphic CleaningStep ETL pipeline."""
 
+import pandas as pd
+import pytest
+
+from domain.contracts import PipelineContext
+from domain.errors import PipelineIntegrityError
+from pipeline.steps import IdentityValidator, ReplayDeduplicator, SchemaUnifier
+
+
+def make_context(frame: pd.DataFrame) -> PipelineContext:
+    return PipelineContext(
+        run_id="test",
+        frame=frame,
+        country_indicators=pd.DataFrame(),
+        currency_fx=pd.DataFrame(),
+    )
+
 
 def test_schema_unifier_handles_2019_through_2026_drift_and_bom() -> None:
-    """Verify 2019 Respondent/ConvertedComp through 2026 CodeMain/Role/WorkSetting/Compensation unify cleanly."""
-    pass
+    context = make_context(pd.DataFrame([
+        {
+            "survey_year": 2019,
+            "Respondent": "19",
+            "Country": "United States",
+            "ConvertedComp": "80000",
+            "LanguageWorkedWith": "Python;SQL",
+        },
+        {
+            "survey_year": 2026,
+            "ResponseId": "26",
+            "Country": "United States",
+            "Role": "Developer, back-end",
+            "WorkSetting": "Remote",
+            "Compensation": "80000",
+            "LanguagesHaveWorkedWith": "Python;SQL",
+        },
+    ]))
+
+    SchemaUnifier().apply(context)
+
+    frame = context.frame.set_index("survey_year")
+    assert frame.loc[2019, "response_id"] == "19"
+    assert frame.loc[2019, "converted_usd_raw"] == 80000
+    assert frame.loc[2026, "response_id"] == "26"
+    assert frame.loc[2026, "remote_raw"] == "Remote"
 
 
 def test_replay_deduplicator_and_conflicting_duplicate_id_quarantine() -> None:
-    """Verify exact row replays are dropped once while conflicting duplicate IDs are quarantined."""
-    pass
+    context = make_context(pd.DataFrame([
+        {"survey_year": 2024, "ResponseId": "same", "Country": "USA"},
+        {"survey_year": 2024, "ResponseId": "same", "Country": "USA"},
+        {"survey_year": 2024, "ResponseId": "conflict", "Country": "USA"},
+        {"survey_year": 2024, "ResponseId": "conflict", "Country": "Canada"},
+    ]))
+
+    ReplayDeduplicator().apply(context)
+
+    assert context.replays_by_year == {2024: 1}
+    assert context.quarantined_by_year == {2024: 2}
+    assert context.frame["ResponseId"].tolist() == ["same"]
+    assert {row.reason for row in context.quarantine_records} == {
+        "conflicting_duplicate_id"
+    }
 
 
 def test_identity_validator_quarantines_missing_id_country_and_nomadic() -> None:
-    """Verify rows missing ID, missing country, or marked Nomadic enter quarantine with exact reasons."""
-    pass
+    context = make_context(pd.DataFrame([
+        {"survey_year": 2024, "response_id": "", "country_raw": "United States"},
+        {"survey_year": 2024, "response_id": "2", "country_raw": ""},
+        {"survey_year": 2024, "response_id": "3", "country_raw": "Nomadic"},
+        {"survey_year": 2024, "response_id": "4", "country_raw": "United States"},
+    ]))
+
+    IdentityValidator().apply(context)
+
+    assert context.frame["response_id"].tolist() == ["4"]
+    assert context.quarantined_by_year == {2024: 3}
+    assert {row.reason for row in context.quarantine_records} == {
+        "missing_response_id",
+        "missing_country",
+        "non_geographic_country",
+    }
 
 
-def test_compensation_normalizer_recovers_fx_and_never_zero_fills() -> None:
-    """Verify regex ISO-4217 + CompFreq + FX recovers missing USD pay and flags <$1k / >$1M / bad currency as NaN + review."""
-    pass
+def test_pipeline_integrity_error_is_a_domain_error() -> None:
+    error = PipelineIntegrityError("row counts do not reconcile")
 
-
-def test_country_macro_joiner_enforces_many_to_one_and_lag_carry_forward() -> None:
-    """Verify duplicate reference keys raise PipelineIntegrityError, lag <=3 yrs carries forward provenance, and left_only logs."""
-    pass
-
-
-def test_pipeline_runner_enforces_hard_row_conservation_and_pk_uniqueness() -> None:
-    """Verify `kept + replays + quarantined == raw` and unique `(survey_year, response_id)` across multi-year ingestion."""
-    pass
+    assert error.to_payload()["error"]["code"] == "pipeline_integrity_error"
+    assert error.status_code == 500
