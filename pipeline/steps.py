@@ -23,113 +23,7 @@ from pipeline.reference import (
     NON_GEOGRAPHIC_COUNTRIES,
 )
 
-YEAR_COLUMN_MAP: dict[int, dict[str, str]] = {
-    2019: {
-        "response_id": "Respondent",
-        "country_raw": "Country",
-        "ed_level_raw": "EdLevel",
-        "dev_type_raw": "DevType",
-        "years_pro_raw": "YearsCodePro",
-        "remote_raw": "WorkRemote",
-        "currency_raw": "CurrencySymbol",
-        "comp_total_raw": "CompTotal",
-        "comp_freq_raw": "CompFreq",
-        "converted_usd_raw": "ConvertedComp",
-        "languages_raw": "LanguageWorkedWith",
-    },
-    2020: {
-        "response_id": "Respondent",
-        "country_raw": "Country",
-        "ed_level_raw": "EdLevel",
-        "dev_type_raw": "DevType",
-        "years_pro_raw": "YearsCodePro",
-        "remote_raw": "WorkRemote",
-        "currency_raw": "CurrencySymbol",
-        "comp_total_raw": "CompTotal",
-        "comp_freq_raw": "CompFreq",
-        "converted_usd_raw": "ConvertedComp",
-        "languages_raw": "LanguageWorkedWith",
-    },
-    2021: {
-        "response_id": "ResponseId",
-        "country_raw": "Country",
-        "ed_level_raw": "EdLevel",
-        "dev_type_raw": "DevType",
-        "years_pro_raw": "YearsCodePro",
-        "remote_raw": "RemoteWork",
-        "currency_raw": "Currency",
-        "comp_total_raw": "CompTotal",
-        "comp_freq_raw": "CompFreq",
-        "converted_usd_raw": "ConvertedCompYearly",
-        "languages_raw": "LanguageHaveWorkedWith",
-    },
-    2022: {
-        "response_id": "ResponseId",
-        "country_raw": "Country",
-        "ed_level_raw": "EdLevel",
-        "dev_type_raw": "DevType",
-        "years_pro_raw": "YearsCodePro",
-        "remote_raw": "RemoteWork",
-        "currency_raw": "Currency",
-        "comp_total_raw": "CompTotal",
-        "comp_freq_raw": "CompFreq",
-        "converted_usd_raw": "ConvertedCompYearly",
-        "languages_raw": "LanguageHaveWorkedWith",
-    },
-    2023: {
-        "response_id": "ResponseId",
-        "country_raw": "Country",
-        "ed_level_raw": "EdLevel",
-        "dev_type_raw": "DevType",
-        "years_pro_raw": "YearsCodePro",
-        "remote_raw": "RemoteWork",
-        "currency_raw": "Currency",
-        "comp_total_raw": "CompTotal",
-        "comp_freq_raw": "CompFreq",
-        "converted_usd_raw": "ConvertedCompYearly",
-        "languages_raw": "LanguageHaveWorkedWith",
-    },
-    2024: {
-        "response_id": "ResponseId",
-        "country_raw": "Country",
-        "ed_level_raw": "EdLevel",
-        "dev_type_raw": "DevType",
-        "years_pro_raw": "YearsCodePro",
-        "remote_raw": "RemoteWork",
-        "currency_raw": "Currency",
-        "comp_total_raw": "CompTotal",
-        "comp_freq_raw": "CompFreq",
-        "converted_usd_raw": "ConvertedCompYearly",
-        "languages_raw": "LanguageHaveWorkedWith",
-    },
-    2025: {
-        "response_id": "ResponseId",
-        "country_raw": "Country",
-        "ed_level_raw": "EdLevel",
-        "dev_type_raw": "DevType",
-        "years_pro_raw": "WorkExp",
-        "remote_raw": "RemoteWork",
-        "currency_raw": "Currency",
-        "comp_total_raw": "CompTotal",
-        "comp_freq_raw": "CompFreq",
-        "converted_usd_raw": "ConvertedCompYearly",
-        "languages_raw": "LanguageHaveWorkedWith",
-    },
-    2026: {
-        "response_id": "ResponseId",
-        "country_raw": "Country",
-        "ed_level_raw": "Education",
-        "dev_type_raw": "Role",
-        "years_pro_raw": "WorkExp",
-        "remote_raw": "WorkSetting",
-        "currency_raw": "Currency",
-        "comp_total_raw": "Compensation",
-        "comp_freq_raw": "CompFreq",
-        "converted_usd_raw": "ConvertedCompYearly",
-        "languages_raw": "LanguagesHaveWorkedWith",
-    },
-}
-
+# Canonical field -> raw column names used across editions; the first one present wins per row.
 _CANONICAL_CANDIDATES: dict[str, tuple[str, ...]] = {
     "response_id": ("response_id", "ResponseId", "Respondent", "ResponseID"),
     "country_raw": ("country_raw", "Country"),
@@ -490,7 +384,11 @@ class ProfileNormalizer(CleaningStep):
             .str.strip()
             .str.casefold()
         )
-        ed_valid = ed_norm.notna() & (ed_norm != "")
+        # "Something else" does not say whether the respondent holds a degree, so it stays missing.
+        ed_unspecified = ed_norm.isin(
+            {"something else", "other (please specify):", "other, please specify"}
+        )
+        ed_valid = ed_norm.notna() & (ed_norm != "") & ~ed_unspecified
         ed_arr = np.select(
             [
                 ed_valid
@@ -768,36 +666,11 @@ class CountryMacroJoiner(CleaningStep):
         ind = indicators.copy()
         ind["country_iso"] = ind["country_iso"].astype("string").str.strip().str.upper()
         ind["year"] = pd.to_numeric(ind["year"], errors="coerce").astype("Int32")
-        if "ppp_price_ratio" not in ind.columns:
-            if {"ppp_factor", "fx_rate"}.issubset(ind.columns):
-                ppp = pd.to_numeric(ind["ppp_factor"], errors="coerce")
-                fx = pd.to_numeric(ind["fx_rate"], errors="coerce")
-                ind["ppp_price_ratio"] = np.where((ppp > 0) & (fx > 0), ppp / fx, np.nan)
-                ind.loc[ind["country_iso"] == "USA", "ppp_price_ratio"] = 1.0
-            else:
-                ind["ppp_price_ratio"] = np.nan
-        else:
-            ind["ppp_price_ratio"] = pd.to_numeric(ind["ppp_price_ratio"], errors="coerce").astype("float64")
+        ind["ppp_price_ratio"] = pd.to_numeric(ind["ppp_price_ratio"], errors="coerce").astype("float64")
+        ind["happiness_score"] = pd.to_numeric(ind["happiness_score"], errors="coerce").astype("float64")
 
-        if "happiness_score" not in ind.columns:
-            ind["happiness_score"] = np.nan
-        else:
-            ind["happiness_score"] = pd.to_numeric(ind["happiness_score"], errors="coerce").astype("float64")
-
-        # Validate reference directory uniqueness before carry-forward expansion (catches MergeError contract).
+        # The carry-forward reindex below needs unique keys; duplicates would also multiply survey rows.
         if ind.duplicated(subset=["country_iso", "year"]).any():
-            try:
-                df[["country_iso", "survey_year"]].head(1).merge(
-                    ind[["country_iso", "year"]],
-                    left_on=["country_iso", "survey_year"],
-                    right_on=["country_iso", "year"],
-                    how="left",
-                    validate="many_to_one",
-                )
-            except pd.errors.MergeError as exc:
-                raise PipelineIntegrityError(
-                    f"Duplicate (country_iso, year) keys in country_indicators reference table: {exc}"
-                ) from exc
             raise PipelineIntegrityError(
                 "Duplicate (country_iso, year) keys in country_indicators reference table."
             )

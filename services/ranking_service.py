@@ -1,13 +1,14 @@
 """Country ranking, composite scoring, country career dossier, and head-to-head comparison service."""
 
 import csv
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import io
 import math
 
 import numpy as np
 import pandas as pd
 
+from domain.contracts import AnalyticsStore
 from domain.errors import NotFoundError, ValidationError
 from domain.models import (
     CountryDossier,
@@ -15,341 +16,25 @@ from domain.models import (
     EDUCATION_LEVEL_LABELS,
     EXPERIENCE_BAND_LABELS,
     ProfileQuery,
-    ProvenanceSummary,
     RankingWeights,
-    RoleBreakdownRow,
-    SalaryStats,
     SensitivityBound,
     SuppressedCountryRow,
 )
-from storage.parquet_store import ParquetAnalyticsStore
-
-_EXPERIENCE_ORDER: tuple[str, ...] = ("0-2", "3-5", "6-10", "10+")
-_EDUCATION_ORDER: tuple[str, ...] = (
-    "non_degree",
-    "professional",
-    "bachelors",
-    "masters",
-    "doctoral",
+from services.aggregations import (
+    EDUCATION_ORDER,
+    EXPERIENCE_ORDER,
+    compute_grouped_salary_stats,
+    compute_provenance,
+    compute_remote_flexible_rates,
+    compute_role_breakdown,
+    compute_salary_stats,
+    compute_tag_shares,
+    empty_salary_stats,
+    safe_float,
+    safe_int,
+    suppress_small_samples,
+    validate_iso_code,
 )
-
-
-def _safe_float(value: object, digits: int = 2) -> float | None:
-    """Convert a scalar to a finite native Python float or None if missing/non-finite."""
-    if value is None or pd.isna(value):
-        return None
-    fval = float(value)
-    if not math.isfinite(fval):
-        return None
-    return round(fval, digits)
-
-
-def _safe_int(value: object) -> int | None:
-    """Convert a scalar to a native Python int or None if missing."""
-    if value is None or pd.isna(value):
-        return None
-    fval = float(value)
-    if not math.isfinite(fval):
-        return None
-    return int(round(fval))
-
-
-def empty_salary_stats(n_total: int = 0) -> SalaryStats:
-    """Construct a SalaryStats object representing zero measured salaries."""
-    return SalaryStats(
-        n_total=int(n_total),
-        n_measured=0,
-        coverage_pct=0.0,
-        median_usd=None,
-        p25_usd=None,
-        p75_usd=None,
-        iqr_usd=None,
-        pooled_mean_usd=None,
-        median_ppp_usd=None,
-        p25_ppp_usd=None,
-        p75_ppp_usd=None,
-        iqr_ppp_usd=None,
-        pooled_mean_ppp_usd=None,
-    )
-
-
-def compute_provenance(df: pd.DataFrame, query: ProfileQuery) -> ProvenanceSummary:
-    """Compute transparent survey, World Bank PPP, and World Happiness source-year metadata."""
-    if df.empty:
-        return ProvenanceSummary(
-            survey_year_min=int(query.year_start),
-            survey_year_max=int(query.year_end),
-            ppp_year_min=None,
-            ppp_year_max=None,
-            happiness_year_min=None,
-            happiness_year_max=None,
-            total_filtered_responses=0,
-            total_measured_salaries=0,
-        )
-
-    total_filtered = int(len(df))
-    total_measured = int(df["salary_usd_annual"].notna().sum())
-
-    survey_years = df["survey_year"].dropna()
-    yr_min = int(survey_years.min()) if not survey_years.empty else int(query.year_start)
-    yr_max = int(survey_years.max()) if not survey_years.empty else int(query.year_end)
-
-    ppp_years = df["ppp_source_year"].dropna() if "ppp_source_year" in df.columns else pd.Series(dtype="float64")
-    ppp_min = int(ppp_years.min()) if not ppp_years.empty else None
-    ppp_max = int(ppp_years.max()) if not ppp_years.empty else None
-
-    hap_years = (
-        df["happiness_source_year"].dropna()
-        if "happiness_source_year" in df.columns
-        else pd.Series(dtype="float64")
-    )
-    hap_min = int(hap_years.min()) if not hap_years.empty else None
-    hap_max = int(hap_years.max()) if not hap_years.empty else None
-
-    return ProvenanceSummary(
-        survey_year_min=yr_min,
-        survey_year_max=yr_max,
-        ppp_year_min=ppp_min,
-        ppp_year_max=ppp_max,
-        happiness_year_min=hap_min,
-        happiness_year_max=hap_max,
-        total_filtered_responses=total_filtered,
-        total_measured_salaries=total_measured,
-    )
-
-
-def compute_salary_stats(df: pd.DataFrame) -> SalaryStats:
-    """Compute Median, IQR (p25-p75), Pooled Mean, sample counts, and coverage via NumPy."""
-    n_total = int(len(df))
-    if n_total == 0:
-        return empty_salary_stats(0)
-
-    usd = df["salary_usd_annual"].dropna().to_numpy(dtype=np.float64)
-    ppp = df["salary_ppp_usd"].dropna().to_numpy(dtype=np.float64)
-    n_measured = int(usd.size)
-    coverage_pct = round((100.0 * n_measured) / n_total, 2) if n_total > 0 else 0.0
-
-    if usd.size > 0:
-        u25, u50, u75 = np.quantile(usd, [0.25, 0.50, 0.75])
-        med_usd = _safe_float(u50)
-        p25_usd = _safe_float(u25)
-        p75_usd = _safe_float(u75)
-        iqr_usd = _safe_float(u75 - u25)
-        mean_usd = _safe_float(usd.mean())
-    else:
-        med_usd = p25_usd = p75_usd = iqr_usd = mean_usd = None
-
-    if ppp.size > 0:
-        p25, p50, p75 = np.quantile(ppp, [0.25, 0.50, 0.75])
-        med_ppp = _safe_float(p50)
-        p25_ppp = _safe_float(p25)
-        p75_ppp = _safe_float(p75)
-        iqr_ppp = _safe_float(p75 - p25)
-        mean_ppp = _safe_float(ppp.mean())
-    else:
-        med_ppp = p25_ppp = p75_ppp = iqr_ppp = mean_ppp = None
-
-    return SalaryStats(
-        n_total=n_total,
-        n_measured=n_measured,
-        coverage_pct=coverage_pct,
-        median_usd=med_usd,
-        p25_usd=p25_usd,
-        p75_usd=p75_usd,
-        iqr_usd=iqr_usd,
-        pooled_mean_usd=mean_usd,
-        median_ppp_usd=med_ppp,
-        p25_ppp_usd=p25_ppp,
-        p75_ppp_usd=p75_ppp,
-        iqr_ppp_usd=iqr_ppp,
-        pooled_mean_ppp_usd=mean_ppp,
-    )
-
-
-def compute_grouped_salary_stats(df: pd.DataFrame, group_col: str) -> dict[str, SalaryStats]:
-    """Compute per-group SalaryStats using pure vectorized Pandas groupby aggregations."""
-    if df.empty or group_col not in df.columns:
-        return {}
-
-    valid = df.loc[df[group_col].notna()]
-    if valid.empty:
-        return {}
-
-    totals = valid.groupby(group_col, sort=False).size()
-
-    usd_valid = valid.loc[valid["salary_usd_annual"].notna(), [group_col, "salary_usd_annual"]]
-    if not usd_valid.empty:
-        usd_grp = usd_valid.groupby(group_col, sort=False)["salary_usd_annual"]
-        usd_counts = usd_grp.count()
-        usd_means = usd_grp.mean()
-        usd_quantiles = usd_grp.quantile([0.25, 0.50, 0.75]).unstack()
-    else:
-        usd_counts = pd.Series(dtype="int64")
-        usd_means = pd.Series(dtype="float64")
-        usd_quantiles = pd.DataFrame(columns=[0.25, 0.50, 0.75])
-
-    ppp_valid = valid.loc[valid["salary_ppp_usd"].notna(), [group_col, "salary_ppp_usd"]]
-    if not ppp_valid.empty:
-        ppp_grp = ppp_valid.groupby(group_col, sort=False)["salary_ppp_usd"]
-        ppp_means = ppp_grp.mean()
-        ppp_quantiles = ppp_grp.quantile([0.25, 0.50, 0.75]).unstack()
-    else:
-        ppp_means = pd.Series(dtype="float64")
-        ppp_quantiles = pd.DataFrame(columns=[0.25, 0.50, 0.75])
-
-    summary = pd.DataFrame({"n_total": totals})
-    summary["n_measured"] = usd_counts.reindex(summary.index).fillna(0).astype("int64")
-    summary["coverage_pct"] = np.where(
-        summary["n_total"] > 0,
-        np.round(100.0 * summary["n_measured"] / summary["n_total"], 2),
-        0.0,
-    )
-    summary["p25_usd"] = usd_quantiles[0.25].reindex(summary.index) if 0.25 in usd_quantiles else np.nan
-    summary["med_usd"] = usd_quantiles[0.50].reindex(summary.index) if 0.50 in usd_quantiles else np.nan
-    summary["p75_usd"] = usd_quantiles[0.75].reindex(summary.index) if 0.75 in usd_quantiles else np.nan
-    summary["iqr_usd"] = summary["p75_usd"] - summary["p25_usd"]
-    summary["mean_usd"] = usd_means.reindex(summary.index)
-
-    summary["p25_ppp"] = ppp_quantiles[0.25].reindex(summary.index) if 0.25 in ppp_quantiles else np.nan
-    summary["med_ppp"] = ppp_quantiles[0.50].reindex(summary.index) if 0.50 in ppp_quantiles else np.nan
-    summary["p75_ppp"] = ppp_quantiles[0.75].reindex(summary.index) if 0.75 in ppp_quantiles else np.nan
-    summary["iqr_ppp"] = summary["p75_ppp"] - summary["p25_ppp"]
-    summary["mean_ppp"] = ppp_means.reindex(summary.index)
-
-    result: dict[str, SalaryStats] = {}
-    for key, row in zip(summary.index.tolist(), summary.to_dict(orient="records")):
-        result[str(key)] = SalaryStats(
-            n_total=int(row["n_total"]),
-            n_measured=int(row["n_measured"]),
-            coverage_pct=float(row["coverage_pct"]),
-            median_usd=_safe_float(row["med_usd"]),
-            p25_usd=_safe_float(row["p25_usd"]),
-            p75_usd=_safe_float(row["p75_usd"]),
-            iqr_usd=_safe_float(row["iqr_usd"]),
-            pooled_mean_usd=_safe_float(row["mean_usd"]),
-            median_ppp_usd=_safe_float(row["med_ppp"]),
-            p25_ppp_usd=_safe_float(row["p25_ppp"]),
-            p75_ppp_usd=_safe_float(row["p75_ppp"]),
-            iqr_ppp_usd=_safe_float(row["iqr_ppp"]),
-            pooled_mean_ppp_usd=_safe_float(row["mean_ppp"]),
-        )
-    return result
-
-
-def _explode_semicolon_pairs(series: pd.Series, value_col: str) -> pd.DataFrame:
-    """Vectorially split and deduplicate semicolon-delimited tags preserving original row index."""
-    cleaned = series.dropna().astype("string").str.strip()
-    cleaned = cleaned.loc[cleaned != ""]
-    if cleaned.empty:
-        return pd.DataFrame(columns=["_row", value_col])
-
-    exploded = cleaned.str.split(";").explode().str.strip()
-    exploded = exploded.loc[exploded != ""]
-    if exploded.empty:
-        return pd.DataFrame(columns=["_row", value_col])
-
-    pairs = pd.DataFrame({"_row": exploded.index, value_col: exploded.to_numpy()})
-    return pairs.drop_duplicates(subset=["_row", value_col], ignore_index=True)
-
-
-def compute_role_breakdown(
-    df: pd.DataFrame,
-    *,
-    entry_pool_df: pd.DataFrame | None = None,
-) -> list[RoleBreakdownRow]:
-    """Compute canonical role metrics (volume, entry-level share, pay, remote rate, top languages)."""
-    if df.empty or "roles_clean" not in df.columns:
-        return []
-
-    role_pairs = _explode_semicolon_pairs(df["roles_clean"], "role")
-    if role_pairs.empty:
-        return []
-
-    row_ids = role_pairs["_row"]
-    role_frame = pd.DataFrame(
-        {
-            "_row": row_ids.to_numpy(),
-            "role": role_pairs["role"].to_numpy(),
-            "salary_usd_annual": df["salary_usd_annual"].reindex(row_ids).to_numpy(),
-            "salary_ppp_usd": df["salary_ppp_usd"].reindex(row_ids).to_numpy(),
-            "work_mode": df["work_mode"].reindex(row_ids).to_numpy(),
-            "languages_clean": df["languages_clean"].reindex(row_ids).to_numpy(),
-        }
-    )
-
-    stats_by_role = compute_grouped_salary_stats(role_frame, "role")
-
-    # Vectorized remote-flexible rate per role.
-    wm_valid = role_frame.loc[role_frame["work_mode"].notna(), ["role", "work_mode"]].copy()
-    remote_pct_by_role: dict[str, float | None] = {}
-    if not wm_valid.empty:
-        wm_valid["is_flex"] = wm_valid["work_mode"].isin(["remote", "hybrid"])
-        wm_agg = wm_valid.groupby("role", sort=False)["is_flex"].agg(["sum", "count"])
-        pcts = np.round(100.0 * wm_agg["sum"] / wm_agg["count"], 2)
-        remote_pct_by_role = {str(r): float(p) for r, p in pcts.items()}
-
-    # Entry-level (0-2 yr) hiring share per role across the reference market pool.
-    pool = entry_pool_df if entry_pool_df is not None else df
-    entry_share_by_role: dict[str, float | None] = {}
-    if not pool.empty and "roles_clean" in pool.columns:
-        pool_roles = pool["roles_clean"].astype("string").str.strip()
-        has_roles = pool_roles.notna() & (pool_roles != "")
-        if "exp_band" in pool.columns:
-            entry_mask = has_roles & (pool["exp_band"] == "0-2")
-        else:
-            entry_mask = pd.Series(False, index=pool.index)
-        # With no 0-2 yr respondents the share is unknown (None), not the all-experience share.
-        denom_series = pool_roles.loc[entry_mask]
-        denom_n = int(len(denom_series))
-        if denom_n > 0:
-            entry_pairs = _explode_semicolon_pairs(denom_series, "role")
-            entry_counts = entry_pairs["role"].value_counts()
-            for role_name in stats_by_role:
-                cnt = int(entry_counts.get(role_name, 0))
-                entry_share_by_role[role_name] = round((100.0 * cnt) / denom_n, 2)
-
-    # Vectorized top 3 programming languages per role.
-    top_langs_by_role: dict[str, list[str]] = {}
-    lang_valid = role_frame.loc[
-        role_frame["languages_clean"].notna(), ["_row", "role", "languages_clean"]
-    ]
-    if not lang_valid.empty:
-        lang_split = lang_valid["languages_clean"].astype("string").str.split(";").explode().str.strip()
-        lang_split = lang_split.loc[lang_split != ""]
-        if not lang_split.empty:
-            rl_df = pd.DataFrame(
-                {
-                    "_row": lang_valid["_row"].reindex(lang_split.index).to_numpy(),
-                    "role": lang_valid["role"].reindex(lang_split.index).to_numpy(),
-                    "lang": lang_split.to_numpy(),
-                }
-            ).drop_duplicates(subset=["_row", "role", "lang"])
-            rl_counts = (
-                rl_df.groupby(["role", "lang"], sort=False)
-                .size()
-                .reset_index(name="cnt")
-                .sort_values(["role", "cnt", "lang"], ascending=[True, False, True])
-            )
-            top3 = rl_counts.groupby("role", sort=False).head(3)
-            for role_name, group in top3.groupby("role", sort=False):
-                top_langs_by_role[str(role_name)] = [str(x) for x in group["lang"].tolist()]
-
-    rows: list[RoleBreakdownRow] = []
-    for role_name, sal_stats in stats_by_role.items():
-        rows.append(
-            RoleBreakdownRow(
-                role=role_name,
-                n_total=sal_stats.n_total,
-                n_measured=sal_stats.n_measured,
-                entry_level_share_pct=entry_share_by_role.get(role_name),
-                salary=sal_stats,
-                remote_flexible_pct=remote_pct_by_role.get(role_name),
-                top_languages=top_langs_by_role.get(role_name, []),
-            )
-        )
-
-    rows.sort(key=lambda r: (-r.n_total, r.role))
-    return rows
 
 
 def _minmax_scale_100(values: pd.Series) -> pd.Series:
@@ -367,21 +52,11 @@ def _minmax_scale_100(values: pd.Series) -> pd.Series:
     return (100.0 * (filled - lo) / (hi - lo)).clip(0.0, 100.0)
 
 
-def _validate_iso_code(country_iso: str) -> str:
-    """Normalize and validate a 3-letter ISO-3166 alpha-3 country code."""
-    cleaned = (country_iso or "").strip().upper()
-    if len(cleaned) != 3 or not cleaned.isalpha():
-        raise ValidationError(
-            f"Country code must be a 3-letter ISO-3166 alpha-3 code (received {country_iso!r})."
-        )
-    return cleaned
-
-
 class RankingService:
     """Computes purchasing-power rankings, single-country career dossiers, and multi-country comparisons."""
 
-    def __init__(self, store: ParquetAnalyticsStore) -> None:
-        """Bind service to the Parquet analytics store."""
+    def __init__(self, store: AnalyticsStore) -> None:
+        """Bind service to a columnar analytics store."""
         self.store = store
 
     def rank_countries(
@@ -445,13 +120,6 @@ class RankingService:
             }
 
         salary_by_iso = compute_grouped_salary_stats(valid, "country_iso")
-        ppp_counts = (
-            valid.loc[valid["salary_ppp_usd"].notna()]
-            .groupby("country_iso", sort=False)
-            .size()
-            .to_dict()
-        )
-
         # Sort ascending by survey_year so groupby().last() picks the newest non-null macro indicator.
         latest_meta = (
             valid.sort_values("survey_year", kind="mergesort")
@@ -467,28 +135,21 @@ class RankingService:
             .last()
         )
 
-        # Vectorized remote-work coverage & flexible percentage per country.
-        wm_valid = valid.loc[valid["work_mode"].notna(), ["country_iso", "work_mode"]].copy()
-        remote_n_by_iso: dict[str, int] = {}
-        remote_pct_by_iso: dict[str, float | None] = {}
-        if not wm_valid.empty:
-            wm_valid["is_flex"] = wm_valid["work_mode"].isin(["remote", "hybrid"])
-            wm_agg = wm_valid.groupby("country_iso", sort=False)["is_flex"].agg(["sum", "count"])
-            remote_n_by_iso = {str(iso): int(cnt) for iso, cnt in wm_agg["count"].items()}
-            pcts = np.round(100.0 * wm_agg["sum"] / wm_agg["count"], 2)
-            remote_pct_by_iso = {str(iso): float(p) for iso, p in pcts.items()}
+        remote_rates = compute_remote_flexible_rates(valid, "country_iso")
+        remote_n_by_iso = remote_rates["n"].to_dict()
+        remote_pct_by_iso = remote_rates["pct"].to_dict()
 
         eligible_records: list[dict[str, object]] = []
         for iso, meta in zip(latest_meta.index.tolist(), latest_meta.to_dict(orient="records")):
             iso_str = str(iso)
             sal = salary_by_iso[iso_str]
             cname = str(meta["country_name"]) if pd.notna(meta["country_name"]) else iso_str
-            ppp_ratio = _safe_float(meta["ppp_price_ratio"], digits=4)
-            ppp_year = _safe_int(meta["ppp_source_year"])
-            happiness = _safe_float(meta["happiness_score"], digits=3)
-            hap_year = _safe_int(meta["happiness_source_year"])
+            ppp_ratio = safe_float(meta["ppp_price_ratio"], digits=4)
+            ppp_year = safe_int(meta["ppp_source_year"])
+            happiness = safe_float(meta["happiness_score"], digits=3)
+            hap_year = safe_int(meta["happiness_source_year"])
 
-            n_ppp = int(ppp_counts.get(iso_str, 0))
+            n_ppp = sal.n_measured_ppp
             missing_ppp = ppp_ratio is None or ppp_year is None or (
                 sal.n_measured > 0 and n_ppp == 0
             )
@@ -555,52 +216,7 @@ class RankingService:
                 }
             )
 
-        ranked: list[CountryRankRow] = []
-        if eligible_records:
-            score_df = pd.DataFrame(eligible_records)
-            w = weights.normalized
-
-            score_df["s_pay"] = _minmax_scale_100(score_df["pay_raw"])
-            score_df["s_qol"] = _minmax_scale_100(score_df["qol_raw"])
-            score_df["s_demand"] = _minmax_scale_100(score_df["demand_raw"])
-            score_df["s_remote"] = _minmax_scale_100(score_df["remote_raw"])
-            score_df["composite_score"] = (
-                w["pay"] * score_df["s_pay"]
-                + w["qol"] * score_df["s_qol"]
-                + w["demand"] * score_df["s_demand"]
-                + w["remote"] * score_df["s_remote"]
-            ).round(2)
-
-            score_df["n_measured_sort"] = [r.n_measured for r in score_df["salary"]]
-            score_df = score_df.sort_values(
-                by=["composite_score", "pay_raw", "n_measured_sort", "country_name"],
-                ascending=[False, False, False, True],
-                kind="mergesort",
-            ).reset_index(drop=True)
-
-            for idx, rec in enumerate(score_df.to_dict(orient="records"), start=1):
-                ranked.append(
-                    CountryRankRow(
-                        rank=idx,
-                        country_iso=str(rec["country_iso"]),
-                        country_name=str(rec["country_name"]),
-                        composite_score=round(float(rec["composite_score"]), 2),
-                        score_breakdown={
-                            "pay": round(float(rec["s_pay"]), 2),
-                            "qol": round(float(rec["s_qol"]), 2),
-                            "demand": round(float(rec["s_demand"]), 2),
-                            "remote": round(float(rec["s_remote"]), 2),
-                        },
-                        salary=rec["salary"],
-                        remote_flexible_pct=_safe_float(rec["remote_flexible_pct"]),
-                        remote_measured_n=int(rec["remote_measured_n"]),
-                        happiness_score=round(float(rec["happiness_score"]), 3),
-                        ppp_price_ratio=round(float(rec["ppp_price_ratio"]), 4),
-                        ppp_source_year=int(rec["ppp_source_year"]),
-                        happiness_source_year=int(rec["happiness_source_year"]),
-                    )
-                )
-
+        ranked = self._score_countries(eligible_records, weights)
         suppressed.sort(key=lambda r: (-r.n_measured, -r.n_total, r.country_name))
         return {
             "ranked": ranked,
@@ -609,13 +225,68 @@ class RankingService:
             "global_salary": global_salary,
         }
 
+    @staticmethod
+    def _score_countries(
+        eligible_records: list[dict[str, object]],
+        weights: RankingWeights,
+    ) -> list[CountryRankRow]:
+        """Scale the four pillars to 0-100, blend them by weight, and return rows in rank order."""
+        if not eligible_records:
+            return []
+        ranked: list[CountryRankRow] = []
+        score_df = pd.DataFrame(eligible_records)
+        w = weights.normalized
+
+        score_df["s_pay"] = _minmax_scale_100(score_df["pay_raw"])
+        score_df["s_qol"] = _minmax_scale_100(score_df["qol_raw"])
+        score_df["s_demand"] = _minmax_scale_100(score_df["demand_raw"])
+        score_df["s_remote"] = _minmax_scale_100(score_df["remote_raw"])
+        score_df["composite_score"] = (
+            w["pay"] * score_df["s_pay"]
+            + w["qol"] * score_df["s_qol"]
+            + w["demand"] * score_df["s_demand"]
+            + w["remote"] * score_df["s_remote"]
+        ).round(2)
+
+        score_df["n_measured_sort"] = [r.n_measured for r in score_df["salary"]]
+        score_df = score_df.sort_values(
+            by=["composite_score", "pay_raw", "n_measured_sort", "country_name"],
+            ascending=[False, False, False, True],
+            kind="mergesort",
+        ).reset_index(drop=True)
+
+        for idx, rec in enumerate(score_df.to_dict(orient="records"), start=1):
+            ranked.append(
+                CountryRankRow(
+                    rank=idx,
+                    country_iso=str(rec["country_iso"]),
+                    country_name=str(rec["country_name"]),
+                    composite_score=round(float(rec["composite_score"]), 2),
+                    score_breakdown={
+                        "pay": round(float(rec["s_pay"]), 2),
+                        "qol": round(float(rec["s_qol"]), 2),
+                        "demand": round(float(rec["s_demand"]), 2),
+                        # A missing remote rate is scored as the neutral median but never shown as measured.
+                        "remote": safe_float(rec["s_remote"]) if pd.notna(rec["remote_raw"]) else None,
+                    },
+                    salary=rec["salary"],
+                    remote_flexible_pct=safe_float(rec["remote_flexible_pct"]),
+                    remote_measured_n=int(rec["remote_measured_n"]),
+                    happiness_score=round(float(rec["happiness_score"]), 3),
+                    ppp_price_ratio=round(float(rec["ppp_price_ratio"]), 4),
+                    ppp_source_year=int(rec["ppp_source_year"]),
+                    happiness_source_year=int(rec["happiness_source_year"]),
+                )
+            )
+        return ranked
+
     def get_country_dossier(
         self,
         country_iso: str,
         query: ProfileQuery,
     ) -> CountryDossier:
         """Build a deep career dossier for one country across experience bands, job roles, stacks, and degrees."""
-        iso = _validate_iso_code(country_iso)
+        iso = validate_iso_code(country_iso)
         cols = (
             "survey_year",
             "country_iso",
@@ -657,10 +328,10 @@ class RankingService:
         hap_vals = sorted_df["happiness_score"].dropna()
         hap_yrs = sorted_df["happiness_source_year"].dropna()
 
-        ppp_price_ratio = _safe_float(ppp_vals.iloc[-1], digits=4) if not ppp_vals.empty else None
-        ppp_source_year = _safe_int(ppp_yrs.iloc[-1]) if not ppp_yrs.empty else None
-        happiness_score = _safe_float(hap_vals.iloc[-1], digits=3) if not hap_vals.empty else None
-        happiness_source_year = _safe_int(hap_yrs.iloc[-1]) if not hap_yrs.empty else None
+        ppp_price_ratio = safe_float(ppp_vals.iloc[-1], digits=4) if not ppp_vals.empty else None
+        ppp_source_year = safe_int(ppp_yrs.iloc[-1]) if not ppp_yrs.empty else None
+        happiness_score = safe_float(hap_vals.iloc[-1], digits=3) if not hap_vals.empty else None
+        happiness_source_year = safe_int(hap_yrs.iloc[-1]) if not hap_yrs.empty else None
 
         overall_salary = compute_salary_stats(df)
 
@@ -682,39 +353,31 @@ class RankingService:
             {
                 "exp_band": band,
                 "label": EXPERIENCE_BAND_LABELS[band],
-                "salary": stats_by_band[band],
+                "salary": suppress_small_samples(stats_by_band[band], query.min_n),
             }
-            for band in _EXPERIENCE_ORDER
+            for band in EXPERIENCE_ORDER
             if band in stats_by_band
         ]
 
         # Top job roles & top languages inside this country.
-        top_roles = compute_role_breakdown(df, entry_pool_df=exp_df)
+        top_roles = [
+            replace(row, salary=suppress_small_samples(row.salary, query.min_n))
+            for row in compute_role_breakdown(df, entry_pool_df=exp_df)
+        ]
 
-        lang_answered = int(
-            (df["languages_clean"].notna() & (df["languages_clean"].astype("string").str.strip() != "")).sum()
-        )
-        top_languages: list[dict[str, object]] = []
-        if lang_answered > 0:
-            lang_pairs = _explode_semicolon_pairs(df["languages_clean"], "language")
-            lang_counts = lang_pairs["language"].value_counts().head(15)
-            top_languages = [
-                {
-                    "language": str(lang),
-                    "share_pct": round(100.0 * int(cnt) / lang_answered, 2),
-                    "n": int(cnt),
-                }
-                for lang, cnt in lang_counts.items()
-            ]
+        top_languages: list[dict[str, object]] = [
+            {"language": language, "share_pct": pct, "n": n}
+            for language, pct, n in compute_tag_shares(df["languages_clean"])
+        ]
 
         stats_by_ed = compute_grouped_salary_stats(df, "ed_level")
         by_education: list[dict[str, object]] = [
             {
                 "ed_level": ed,
                 "label": EDUCATION_LEVEL_LABELS[ed],
-                "salary": stats_by_ed[ed],
+                "salary": suppress_small_samples(stats_by_ed[ed], query.min_n),
             }
-            for ed in _EDUCATION_ORDER
+            for ed in EDUCATION_ORDER
             if ed in stats_by_ed
         ]
 
@@ -744,7 +407,7 @@ class RankingService:
         for raw in country_isos or []:
             if not isinstance(raw, str) or not raw.strip():
                 continue
-            code = _validate_iso_code(raw)
+            code = validate_iso_code(raw)
             if code not in normalized:
                 normalized.append(code)
 
@@ -798,7 +461,7 @@ class RankingService:
                 cname_s = sorted_sub["country_name"].dropna()
                 cname = str(cname_s.iloc[-1]) if not cname_s.empty else iso
                 hap_s = sorted_sub["happiness_score"].dropna()
-                happiness = _safe_float(hap_s.iloc[-1], digits=3) if not hap_s.empty else None
+                happiness = safe_float(hap_s.iloc[-1], digits=3) if not hap_s.empty else None
 
                 sal = compute_salary_stats(sub)
 
@@ -822,39 +485,14 @@ class RankingService:
                     }
                 )
 
-                # Role shares within country.
-                role_answered = int(
-                    (
-                        sub["roles_clean"].notna()
-                        & (sub["roles_clean"].astype("string").str.strip() != "")
-                    ).sum()
-                )
-                r_shares: list[dict[str, object]] = []
-                if role_answered > 0:
-                    r_pairs = _explode_semicolon_pairs(sub["roles_clean"], "role")
-                    r_counts = r_pairs["role"].value_counts().head(15)
-                    r_shares = [
-                        {"name": str(name), "pct": round(100.0 * int(cnt) / role_answered, 2)}
-                        for name, cnt in r_counts.items()
+                for shares_out, column in (
+                    (role_shares, "roles_clean"),
+                    (language_shares, "languages_clean"),
+                ):
+                    shares = [
+                        {"name": name, "pct": pct} for name, pct, _ in compute_tag_shares(sub[column])
                     ]
-                role_shares.append({"country_iso": iso, "shares": r_shares})
-
-                # Language shares within country.
-                lang_answered = int(
-                    (
-                        sub["languages_clean"].notna()
-                        & (sub["languages_clean"].astype("string").str.strip() != "")
-                    ).sum()
-                )
-                l_shares: list[dict[str, object]] = []
-                if lang_answered > 0:
-                    l_pairs = _explode_semicolon_pairs(sub["languages_clean"], "lang")
-                    l_counts = l_pairs["lang"].value_counts().head(15)
-                    l_shares = [
-                        {"name": str(name), "pct": round(100.0 * int(cnt) / lang_answered, 2)}
-                        for name, cnt in l_counts.items()
-                    ]
-                language_shares.append({"country_iso": iso, "shares": l_shares})
+                    shares_out.append({"country_iso": iso, "shares": shares})
 
                 # Missing-data sensitivity bounds on remote flexibility (omitted when 0 remote answers).
                 if answered_n > 0 and total_n > 0:
@@ -879,9 +517,11 @@ class RankingService:
                             {
                                 "exp_band": band,
                                 "label": EXPERIENCE_BAND_LABELS[band],
-                                "salary": band_stats.get(band, empty_salary_stats(0)),
+                                "salary": suppress_small_samples(
+                                    band_stats.get(band, empty_salary_stats()), query.min_n
+                                ),
                             }
-                            for band in _EXPERIENCE_ORDER
+                            for band in EXPERIENCE_ORDER
                         ],
                     }
                 )
@@ -918,6 +558,7 @@ class RankingService:
                 "remote_score",
                 "n_total",
                 "n_measured",
+                "n_measured_ppp",
                 "coverage_pct",
                 "median_ppp_usd",
                 "p25_ppp_usd",
@@ -943,12 +584,13 @@ class RankingService:
                     row.country_iso,
                     row.country_name,
                     row.composite_score,
-                    b.get("pay", ""),
-                    b.get("qol", ""),
-                    b.get("demand", ""),
-                    b.get("remote", ""),
+                    b["pay"],
+                    b["qol"],
+                    b["demand"],
+                    "" if b["remote"] is None else b["remote"],
                     s.n_total,
                     s.n_measured,
+                    s.n_measured_ppp,
                     s.coverage_pct,
                     "" if s.median_ppp_usd is None else s.median_ppp_usd,
                     "" if s.p25_ppp_usd is None else s.p25_ppp_usd,

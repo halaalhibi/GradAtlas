@@ -27,6 +27,7 @@
 </section>
 {% endblock %}
 {% block scripts %}
+{{ super() }}
 <script type="module">
   const button = document.getElementById("ingest-btn");
   const message = document.getElementById("ingest-err");

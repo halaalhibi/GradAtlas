@@ -4,8 +4,9 @@
  *
  * Reads (each endpoint gets the profile filters, plus country_iso when one country is chosen):
  *   GET /api/v1/analytics/roles             -> { roles: [RoleBreakdownRow] }
- *   GET /api/v1/analytics/languages         -> { languages: [{language, entry_level_n, median_ppp_usd, median_usd, n}] }
- *   GET /api/v1/analytics/experience-density-> { x_labels: [...], y_edges: [USD...], cells: [{x, y, count}],
+ *   GET /api/v1/analytics/languages         -> { languages: [{language, entry_level_n, median_ppp_usd, median_usd, n,
+ *                                                           n_measured, n_measured_ppp}] }
+ *   GET /api/v1/analytics/experience-density-> { currency_basis: "ppp" | "nominal", x_labels: [...], y_edges: [USD...], cells: [{x, y, count}],
  *                                                percentiles: {p25: [USD...], p50: [...], p75: [...]} }
  *   GET /api/v1/analytics/education         -> { degrees: [{ed_level, label, salary: SalaryStats,
  *                                                by_role: [{role, median_ppp_usd, n}]}] }
@@ -14,7 +15,7 @@
  */
 
 import { $, esc, apiGet, toParams, getState, initGlobalShell, handleApiError, setPressed, loadCatalog } from "./state.js";
-import { setChart, setEmpty, baseOption, onThemeChange, salaryOf, formatK, formatN, formatPct, formatIqr, toK, T, cat, val, leg, hbar, vbar, kAxis } from "./charts.js";
+import { setChart, setEmpty, baseOption, onThemeChange, salaryOf, unitOf, formatK, formatN, formatPct, formatIqr, toK, T, cat, val, leg, hbar, vbar, kAxis } from "./charts.js";
 
 const DEGREE_LABELS = { bachelors: "Bachelor's", masters: "Master's", doctoral: "Doctoral", non_degree: "Self-Taught", professional: "Associate" };
 const ROLE_SHORT = {
@@ -77,6 +78,10 @@ async function load() {
 function render() {
   const sc = scope === "country" && countryIso ? $("an-country").selectedOptions[0]?.textContent || countryIso : null;
   $("an-scope-note").textContent = sc ? `Charts 8–11 use only developers in ${sc}.` : "Charts 8–11 use every country in the survey.";
+  const unit = unitOf(getState().pay_mode);
+  $("roles-q").textContent = `X = share of new grads · Y = median pay (${unit}) · bubble = answers`;
+  $("langs-q").textContent = `Y = median pay (${unit}) · dashed medians split languages into four quadrants`;
+  $("heat-q").textContent = `Pay in ${unitOf(results.heat && results.heat.currency_basis)} · darker = more developers · lines are p25, p50, p75`;
   drawRoles();
   drawLangs();
   drawHeat();
@@ -98,9 +103,10 @@ function drawRoles() {
     const s = salaryOf(x.salary, mode);
     return { name: x.role, value: [+Number(x.entry_level_share_pct).toFixed(1), toK(s.median), x.n_total], lo: s.p25, hi: s.p75, rm: x.remote_flexible_pct, tl: (x.top_languages || []).join(", ") };
   }).filter((p) => p.value[1] != null);
+  if (!points.length) return setEmpty("c-roles", true, `No role has ${formatN(getState().min_n)} salaries here`);
   const maxN = Math.max(...points.map((p) => p.value[2] || 0), 1);
   setChart("c-roles", {
-    grid: { left: 12, right: 20, top: 16, bottom: 34, containLabel: true },
+    grid: { left: 12, right: 34, top: 34, bottom: 34, containLabel: true },
     tooltip: { ...baseOption().tooltip, trigger: "item", formatter: (p) => `<b>${esc(p.name)}</b><br>${formatK(p.value[1] * 1000)} median (${formatIqr(p.data.lo, p.data.hi)})<br>${formatPct(p.value[0], 1)} new grads · n=${formatN(p.value[2])}<br>Remote flexible ${formatPct(p.data.rm)}${p.data.tl ? " · " + esc(p.data.tl) : ""}` },
     xAxis: val({ name: "Share of new grads in this role (%)", nameLocation: "middle", nameGap: 26, nameTextStyle: { color: T.mut } }),
     yAxis: val({ scale: true, axisLabel: { color: T.mut, ...kAxis } }),
@@ -118,7 +124,7 @@ function drawLangs() {
   const mode = getState().pay_mode;
   const pts = (r.languages || []).map((l) => ({ name: l.language || l.name, value: [l.entry_level_n, toK(mode === "nominal" ? l.median_usd : l.median_ppp_usd)] }))
     .filter((p) => p.value[0] > 0 && p.value[1] != null);
-  if (!pts.length) return setEmpty("c-langs", true, "No languages used by new grads match these filters");
+  if (!pts.length) return setEmpty("c-langs", true, "No language used by new grads has enough salaries here");
   const median = (a) => {
     const s = [...a].sort((x, y) => x - y);
     return s[Math.floor(s.length / 2)];
@@ -126,12 +132,12 @@ function drawLangs() {
   const mx = median(pts.map((p) => p.value[0]));
   const my = median(pts.map((p) => p.value[1]));
   setChart("c-langs", {
-    grid: { left: 12, right: 24, top: 24, bottom: 34, containLabel: true },
+    grid: { left: 12, right: 84, top: 24, bottom: 34, containLabel: true },
     tooltip: { ...baseOption().tooltip, trigger: "item", formatter: (p) => `<b>${esc(p.name)}</b>: ${formatK(p.value[1] * 1000)} · ${formatN(p.value[0])} new grads` },
     xAxis: val({ type: "log", name: "New-grad answers using it (log scale)", nameLocation: "middle", nameGap: 26, nameTextStyle: { color: T.mut } }),
     yAxis: val({ scale: true, axisLabel: { color: T.mut, ...kAxis } }),
     graphic: [["High pay · many new grads", "right", "top"], ["Niche · high pay", "left", "top"], ["Common · lower pay", "right", "bottom"], ["Niche · lower pay", "left", "bottom"]]
-      .map(([t, h, v]) => ({ type: "text", [h]: h === "left" ? 90 : 30, [v]: v === "top" ? 6 : 62, style: { text: t, fill: T.mut, fontSize: 11 } })),
+      .map(([t, h, v]) => ({ type: "text", [h]: h === "left" ? 90 : 84, [v]: v === "top" ? 6 : 62, style: { text: t, fill: T.mut, fontSize: 11 } })),
     series: [{ type: "scatter", data: pts, symbolSize: 13,
       itemStyle: { color: (p) => (p.value[0] >= mx && p.value[1] >= my ? T.acc : T.mut) },
       label: { show: true, position: "right", fontSize: 11, color: T.ink, formatter: "{b}" }, labelLayout: { hideOverlap: true },
@@ -190,6 +196,8 @@ function drawEdu() {
   if (!r) return failed("c-edu");
   const degrees = (r.degrees || []).filter((d) => d.salary);
   if (!degrees.length) return setEmpty("c-edu", true, "No degree data for these filters");
+  const hasPay = (d) => salaryOf(d.salary, "ppp").median != null || salaryOf(d.salary, "nominal").median != null;
+  if (!degrees.some(hasPay)) return setEmpty("c-edu", true, `No degree has ${formatN(getState().min_n)} salaries here`);
   const label = (d) => d.label || DEGREE_LABELS[d.ed_level] || d.ed_level;
   if (eduView === "all") {
     $("edu-q").textContent = "Median PPP and nominal by highest degree · n and IQR in the tooltip";
@@ -201,7 +209,7 @@ function drawEdu() {
       grid: { left: 8, right: 8, top: 10, bottom: 40, containLabel: true },
       legend: leg(),
       tooltip: { ...baseOption().tooltip, trigger: "item", formatter: (p) => `${esc(label(degrees[p.dataIndex]))} · ${esc(p.seriesName)}: ${formatK(p.value * 1000)}<br>${formatIqr(p.data.lo, p.data.hi)} · n=${formatN(p.data.n)}` },
-      xAxis: cat(degrees.map(label)),
+      xAxis: cat(degrees.map(label), { axisLabel: { color: T.ink, fontSize: 12, interval: 0, width: 96, overflow: "break" } }),
       yAxis: val({ min: 0, axisLabel: { color: T.mut, ...kAxis } }),
       series: [vbar("Median PPP", bar("ppp"), T.acc), vbar("Median nominal", bar("nominal"), T.acc2)],
     });

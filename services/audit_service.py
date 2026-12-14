@@ -4,11 +4,17 @@ from collections.abc import Callable
 from dataclasses import asdict
 import json
 from pathlib import Path
+from threading import Lock
 from typing import TYPE_CHECKING, Any
 
 from config import MACRO_ASSETS, STACKOVERFLOW_ASSETS, SURVEY_YEARS, AppConfig
-from domain.errors import DatasetNotReadyError, PipelineIntegrityError, ValidationError
-from domain.models import AuditRunSummary, QuarantineRecord, YearAuditMetrics
+from domain.errors import (
+    DatasetNotReadyError,
+    IngestionInProgressError,
+    PipelineIntegrityError,
+    ValidationError,
+)
+from domain.models import AuditRunSummary, QuarantineRecord
 
 if TYPE_CHECKING:  # only for type hints, so this module does not need duckdb/polars to import
     from storage.duckdb_repo import DuckDBRepository
@@ -33,20 +39,13 @@ def _default_fetcher(target_dir: Path, years: tuple[int, ...] | None) -> Any:
     return fetch_all_datasets(target_dir, years=years)
 
 
-def _year_is_reconciled(metrics: YearAuditMetrics) -> bool:
-    """kept + replays + quarantined must equal the raw rows of that year (no row lost or invented)."""
-    return metrics.kept_rows + metrics.replays_removed + metrics.quarantined_rows == metrics.raw_rows
-
-
 def _summary_to_dict(summary: AuditRunSummary) -> dict[str, object]:
     """Serialize an audit summary for JSON, adding a `reconciled` flag per year and overall."""
     payload = asdict(summary)
     payload["per_year"] = [
-        {**asdict(year), "reconciled": _year_is_reconciled(year)} for year in summary.per_year
+        {**asdict(year), "reconciled": year.reconciled} for year in summary.per_year
     ]
-    payload["reconciled"] = (
-        summary.kept_rows + summary.replays_removed + summary.quarantined_rows == summary.raw_rows
-    )
+    payload["reconciled"] = summary.reconciled
     return payload
 
 
@@ -69,6 +68,7 @@ class AuditService:
         # Injectable so tests (and other team members) can run the service with fakes.
         self._runner_factory = runner_factory or _default_runner_factory
         self._fetcher = fetcher or _default_fetcher
+        self._ingestion_lock = Lock()
 
     # ------------------------------------------------------------------
     # Readiness
@@ -134,10 +134,10 @@ class AuditService:
             raise PipelineIntegrityError(
                 f"Clean frame has {kept} rows but audit summary says {summary.kept_rows}"
             )
-        if summary.kept_rows + summary.replays_removed + summary.quarantined_rows != summary.raw_rows:
+        if not summary.reconciled:
             raise PipelineIntegrityError("Row conservation failed: kept + replays + quarantined != raw")
 
-        broken_years = [y.survey_year for y in summary.per_year if not _year_is_reconciled(y)]
+        broken_years = [y.survey_year for y in summary.per_year if not y.reconciled]
         if broken_years:
             raise PipelineIntegrityError(f"Row conservation failed for survey years {broken_years}")
 
@@ -164,6 +164,16 @@ class AuditService:
         if unknown:
             raise ValidationError(f"Unknown survey years: {unknown}")
 
+        # Two web requests must not write the same Parquet and DuckDB files at once.
+        if not self._ingestion_lock.acquire(blocking=False):
+            raise IngestionInProgressError("An ingestion is already running. Wait for it to finish.")
+        try:
+            return self._ingest(selected_years, fetch_missing=fetch_missing)
+        finally:
+            self._ingestion_lock.release()
+
+    def _ingest(self, selected_years: tuple[int, ...], *, fetch_missing: bool) -> AuditRunSummary:
+        """Fetch if allowed, clean, verify, persist to both stores, and prove they agree."""
         # 1) Make sure the raw files exist (download them if allowed).
         missing = [r["key"] for r in self._raw_file_status(selected_years) if not r["present"]]
         if missing and fetch_missing:

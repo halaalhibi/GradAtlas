@@ -54,6 +54,7 @@ class BoundaryLoader:
         if duplicated:
             raise PipelineIntegrityError(f"Survey {survey_year} has duplicate column names: {duplicated}")
 
+        # A missing ID column is not an error here: IdentityValidator quarantines those rows later.
         id_column = next((c for c in ID_COLUMN_CANDIDATES if c in columns), None)
         dtypes = {name: "string" for name in raw_header if name.strip() == id_column}
 
@@ -62,7 +63,7 @@ class BoundaryLoader:
                 path,
                 encoding="utf-8-sig",   # removes the invisible BOM at the start of the file
                 dtype=dtypes,
-                na_values=[*RAW_NA_TOKENS, "NaN", "nan", "<NA>"],
+                na_values=list(RAW_NA_TOKENS),
                 keep_default_na=False,   # only our explicit tokens count as missing
                 low_memory=False,
             )
@@ -71,15 +72,9 @@ class BoundaryLoader:
         if frame.empty:
             raise self._corrupt_survey_error(survey_year, path, "no data rows")
         frame.columns = columns
-        if id_column is None:
-            # Not an error here: IdentityValidator quarantines rows without an ID later.
-            frame.attrs["missing_id_column"] = True
-
         if SURVEY_YEAR_COLUMN in frame.columns:
             raise PipelineIntegrityError(f"Survey {survey_year} already has a '{SURVEY_YEAR_COLUMN}' column")
         frame.insert(0, SURVEY_YEAR_COLUMN, survey_year)
-        frame.attrs["source_file"] = path.name
-        frame.attrs["id_column"] = id_column
         return frame
 
     def load_all_surveys(

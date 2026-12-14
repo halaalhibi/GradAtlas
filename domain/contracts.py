@@ -4,7 +4,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 import pandas as pd
 
-from domain.models import AuditRunSummary, QuarantineRecord
+from domain.models import AuditRunSummary, ProfileQuery, QuarantineRecord
 
 
 @dataclass(slots=True)
@@ -104,6 +104,23 @@ class AnalyticsStore(ABC):
     @abstractmethod
     def row_count(self) -> int:
         """Return total number of rows persisted in the columnar store."""
+        pass
+
+    @abstractmethod
+    def query_columns(
+        self,
+        query: ProfileQuery,
+        columns: tuple[str, ...] | list[str],
+        *,
+        country_isos: tuple[str, ...] | list[str] | None = None,
+        include_years: bool = True,
+        include_exp_band: bool = True,
+        include_ed_level: bool = True,
+        include_work_mode: bool = True,
+        include_roles: bool = True,
+        include_languages: bool = True,
+    ) -> pd.DataFrame:
+        """Return only `columns` for rows matching `query`; each `include_*` flag can lift one filter."""
         pass
 
     @abstractmethod

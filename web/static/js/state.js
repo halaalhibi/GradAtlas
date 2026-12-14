@@ -517,6 +517,18 @@ function bindKeys() {
   });
 }
 
+let chromeReady = false;
+
+/** Bind the header (navigation, theme, share, shortcuts). Error and setup pages need only this part. */
+export function initChrome() {
+  if (chromeReady) return;
+  chromeReady = true;
+  bindTheme();
+  bindShare();
+  bindKeys();
+  bindNav();
+}
+
 let shellReady = false;
 
 /**
@@ -527,16 +539,13 @@ export function initGlobalShell(onFilterChange = () => {}) {
   if (shellReady) return true;
   shellReady = true;
   bindStateButtons();
-  bindTheme();
-  bindShare();
-  bindKeys();
   if (!window.echarts) {
     document.body.classList.add("nolib");
     const s = $("status");
     if (s) s.textContent = "The chart library could not load, so the charts are empty.";
   }
   const errors = readStateFromUrl();
-  bindNav();
+  initChrome();
   if (errors.length) {
     showState("link", errors);
     return false;

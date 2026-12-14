@@ -11,7 +11,7 @@ GradAtlas integrates **11 official public files** totaling **1,062.9 MB** of raw
 | **World Happiness Report (Figure 2.1)** | `whr_2026_figure_2_1.xlsx` | `2011–2025` panel | `2,116` country-year life-evaluation rows |
 
 After executing the vectorized Pandas ETL pipeline, the `1,062.9 MB` raw corpus is distilled into:
-- **`data/processed/clean_responses.parquet` (`9.45 MB`, Zstd compressed)** — `511,309` reconciled responses across `22` canonical columns (`112×` storage reduction).
+- **`data/processed/clean_responses.parquet` (`9.89 MB`, Zstd compressed)** — `511,309` reconciled responses across `22` canonical columns (`107×` storage reduction).
 - **`data/processed/gradatlas.duckdb` (`~44 MB` after a first ingest; grows as later runs are kept)** — transactional relational database storing all `511,309` `clean_responses`, `audit_runs`, `33,457` searchable `quarantine_rows` with original JSON payloads, and the normalized `country_indicators` macro panel.
 
 ---
@@ -71,7 +71,7 @@ if duplicated:
 
 ### Fix 2 — Primary-Key Type Coercion & Custom Missing-Value Tokens
 - **Problem:** Pandas infers numeric IDs as `float64` whenever a single row has a missing ID (turning `"42"` into `"42.0"` or stripping leading zeros). Meanwhile, default NA parsing can misinterpret valid strings (such as `"NA"` for North America or `"None"` tokens across different editions) inconsistently.
-- **Nuance:** At the boundary loader, we force the ID column to Pandas `"string"` dtype before reading and explicitly control missing tokens (`RAW_NA_TOKENS` plus `"NaN"`, `"nan"`, `"<NA>"`) with `keep_default_na=False`.
+- **Nuance:** At the boundary loader, we force the ID column to Pandas `"string"` dtype before reading and explicitly control missing tokens (`RAW_NA_TOKENS`) with `keep_default_na=False`.
 - **Fix (`pipeline/loaders.py`):**
 
 ```python
@@ -80,7 +80,7 @@ frame = pd.read_csv(
     path,
     encoding="utf-8-sig",
     dtype=dtypes,
-    na_values=list(RAW_NA_TOKENS) + ["NaN", "nan", "<NA>"],
+    na_values=list(RAW_NA_TOKENS),
     keep_default_na=False,
     low_memory=False,
 )
@@ -92,7 +92,7 @@ frame = pd.read_csv(
 - **Problem:** Stack Overflow renamed core columns repeatedly across editions:
   - Respondent ID: `Respondent` (`2019–2020`) → `ResponseId` (`2021–2026`)
   - USD salary: `ConvertedComp` (`2019–2020`) → `ConvertedCompYearly` (`2021–2026`)
-  - Experience: `YearsCodePro` (`2019–2024`) → `WorkExp` (`2025–2026`)
+  - Experience: `YearsCodePro` (`2019–2024`) → `WorkExp` (`2025–2026`). The `2022–2024` editions ask both; `WorkExp` fills the `5,526` kept rows where `YearsCodePro` is blank (the two answers agree at the median).
   - Work mode: `WorkRemote` (`2019`) → omitted (`2020–2021`) → `RemoteWork` (`2022–2025`) → `WorkSetting` (`2026`)
   - 2026 overhaul: `EdLevel` → `Education`, `DevType` → `Role`, `CompTotal` → `Compensation`, `LanguageHaveWorkedWith` → `LanguagesHaveWorkedWith`.
   Concatenating all 8 raw frames first creates a sparse 537-column matrix consuming >1.3 GB RAM.
@@ -285,6 +285,9 @@ years_pro = pd.to_numeric(exp_mapped, errors="coerce").astype("float64")
   2. Emit `None`/`null` in historical trend series (`connectNulls: false`) so charts draw honest visual breaks.
   3. Compute exact **worst-case and best-case Sensitivity Bounds** (`lower_bound_all_pct`, `upper_bound_all_pct`) in `/compare` showing whether missing answers could reverse country ordering.
 
+- **Same rule for degrees:** `6,036` respondents answered `"Something else"` or `"Other (please specify)"`. That does not say they have no degree, so `ed_level` stays `NA` instead of being counted as `non_degree`.
+- **Same rule for small samples:** pay medians, percentiles and trend points backed by fewer than **Min. answers** (`min_n`) are returned as `null`, and every metric reports its own sample size (PPP pay, nominal pay, remote work and stack adoption have different answer counts).
+
 ---
 
 ### Fix 16 — Multi-Select Taxonomies, `many_to_one` Join Guard & Bounded (`<= 3 yr`) Macro Carry-Forward
@@ -317,5 +320,5 @@ merged = df.merge(
 
 ## 4. Dual-Storage Architecture & Columnar Pushdown
 
-1. **Cleaned Analytical Corpus (`clean_responses.parquet`, `9.45 MB`):** Written atomically with Zstd compression by `ParquetAnalyticsStore.write_clean_responses`. Every interactive API query runs through `ParquetAnalyticsStore.query_columns`, which uses Polars lazy scans (`pl.scan_parquet(...).filter(...).select(...).collect()`) to push both row predicates (year range, country ISO, role/language exact `;token;` boundary filters, experience, education, work mode) and column projection directly to the Parquet reader—loading only the required columns and matching rows before executing vectorized Pandas/NumPy aggregations in `RankingService` and `AnalyticsService`.
+1. **Cleaned Analytical Corpus (`clean_responses.parquet`, `9.89 MB`):** Written atomically with Zstd compression by `ParquetAnalyticsStore.write_clean_responses`. Every interactive API query runs through `ParquetAnalyticsStore.query_columns`, which uses Polars lazy scans (`pl.scan_parquet(...).filter(...).select(...).collect()`) to push both row predicates (year range, country ISO, role/language exact `;token;` boundary filters, experience, education, work mode) and column projection directly to the Parquet reader—loading only the required columns and matching rows before executing vectorized Pandas/NumPy aggregations in `RankingService` and `AnalyticsService`.
 2. **Relational Database & Governance Ledger (`gradatlas.duckdb`):** Stores `clean_responses` (all `511,309` cleaned survey rows), `audit_runs`, `quarantine_rows` (primary key `(run_id, row_num)`), and `country_indicators` (primary key `(country_iso, year)`) inside one atomic transaction using bulk DataFrame inserts and parameterized `read_parquet(?)`. After every write, `DuckDBRepository.verify_parquet_parity` verifies that both `read_parquet(?)` and the `clean_responses` table in DuckDB match `kept_rows` (`511,309 == 511,309`).

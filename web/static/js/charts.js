@@ -158,8 +158,10 @@ export function salaryOf(salary, payMode = "ppp") {
   const s = salary || {};
   return payMode === "nominal"
     ? { median: s.median_usd, p25: s.p25_usd, p75: s.p75_usd, mean: s.pooled_mean_usd, n: s.n_measured, total: s.n_total, coverage: s.coverage_pct }
-    : { median: s.median_ppp_usd, p25: s.p25_ppp_usd, p75: s.p75_ppp_usd, mean: s.pooled_mean_ppp_usd, n: s.n_measured, total: s.n_total, coverage: s.coverage_pct };
+    : { median: s.median_ppp_usd, p25: s.p25_ppp_usd, p75: s.p75_ppp_usd, mean: s.pooled_mean_ppp_usd, n: s.n_measured_ppp, total: s.n_total, coverage: s.coverage_pct };
 }
+
+export const unitOf = (payMode) => (payMode === "nominal" ? "nominal USD" : "PPP USD");
 
 /* ---------- Option builders ---------- */
 
@@ -193,6 +195,9 @@ const MAP_ALIAS = {
   "Central African Republic": "Central African Rep.", "Equatorial Guinea": "Eq. Guinea",
   "Micronesia, Fed. Sts.": "Micronesia", "Solomon Islands": "Solomon Is.", "Antigua and Barbuda": "Antigua and Barb.",
   "Saint Vincent and the Grenadines": "St. Vin. and Gren.", "St. Lucia": "Saint Lucia",
+  Curacao: "Curaçao", "Cayman Islands": "Cayman Is.", "Faroe Islands": "Faeroe Is.", "French Polynesia": "Fr. Polynesia",
+  "Northern Mariana Islands": "N. Mariana Is.", "Sao Tome and Principe": "São Tomé and Principe",
+  "Turks and Caicos Islands": "Turks and Caicos Is.", "Virgin Islands (U.S.)": "U.S. Virgin Is.",
 };
 
 export function mapName(name) {

@@ -107,4 +107,4 @@ def test_profile_query_rejects_delimiter_injection_and_oversized_payloads() -> N
         ProfileQuery(languages=("A" * 101,))
 
     with pytest.raises(ValidationError):
-        ProfileQuery(languages=tuple(f"Lang{i}" for i in range(51)))
+        ProfileQuery(languages=tuple(f"Lang{i}" for i in range(101)))

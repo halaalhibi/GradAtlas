@@ -24,17 +24,17 @@
   <div class="grid2" style="margin-top:16px">
     <div>
       <h2>8 · Job Role Decision Matrix</h2>
-      <p class="q">X = share of new grads · Y = median pay · bubble = answers</p>
+      <p class="q" id="roles-q">X = share of new grads · Y = median pay · bubble = answers</p>
       <div class="fig" style="height:440px"><div id="c-roles"></div></div>
     </div>
     <div>
       <h2>9 · Tech Stack Pay vs. Entry Volume</h2>
-      <p class="q">Dashed medians split languages into four quadrants</p>
+      <p class="q" id="langs-q">Dashed medians split languages into four quadrants</p>
       <div class="fig" style="height:440px"><div id="c-langs"></div></div>
     </div>
     <div>
       <h2>10 · Experience × Salary Density</h2>
-      <p class="q">Darker = more developers · lines are p25, p50, p75</p>
+      <p class="q" id="heat-q">Darker = more developers · lines are p25, p50, p75</p>
       <div class="fig" style="height:440px"><div id="c-heat"></div></div>
       <p class="note" id="pct"></p>
     </div>
@@ -51,7 +51,7 @@
   </div>
 
   <h2 style="margin-top:24px">12 · Local In-Person vs. Fully Remote Arbitrage</h2>
-  <p class="q">Median PPP pay, sorted by remote premium</p>
+  <p class="q">Median PPP pay, sorted by remote premium · needs at least 15 salaries in each group · not adjusted for experience or role</p>
   <div class="fig" style="height:560px"><div id="c-arb"></div></div>
 </section>
 {% endblock %}

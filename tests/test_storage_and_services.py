@@ -67,8 +67,12 @@ def test_trends_service_preserves_null_coverage_gaps(
         ["USA"],
     )
 
-    assert isinstance(result, dict)
-    assert result
+    usa = result["series"][0]
+    by_year = dict(zip(result["years"], usa["remote_flexible_pct"], strict=True))
+    assert by_year[2020] is None and by_year[2021] is None
+    assert by_year[2019] == by_year[2022] == 100.0
+    for metric, counts in usa["sample_sizes"].items():
+        assert len(counts) == len(result["years"]) == len(usa[metric])
 
 
 def test_analytics_service_roles_education_and_remote_arbitrage(
@@ -130,3 +134,49 @@ def test_entry_level_metrics_are_missing_when_slice_has_no_juniors(tmp_path) -> 
     assert len(roles) == 2
     assert all(role.entry_level_share_pct is None for role in roles)
     assert analytics.get_language_quadrant(query, "BWA") == []
+
+
+def test_every_metric_reports_its_own_sample_size_and_respects_min_n(tmp_path) -> None:
+    store = ParquetAnalyticsStore(tmp_path / "small.parquet")
+    store.write_clean_responses(
+        pd.DataFrame(
+            {
+                "survey_year": [2024] * 4,
+                "country_iso": ["DEU"] * 4,
+                "country_name": ["Germany"] * 4,
+                "exp_band": ["0-2"] * 4,
+                "years_pro": [1.0] * 4,
+                "ed_level": ["bachelors"] * 4,
+                "work_mode": ["remote", "hybrid", "in_person", None],
+                "roles_clean": ["Backend Developer"] * 4,
+                "languages_clean": ["Python", "Python;SQL", None, None],
+                "salary_usd_annual": [50_000.0, 70_000.0, None, None],
+                "salary_ppp_usd": [60_000.0, None, None, None],
+                "ppp_source_year": [2024] * 4,
+                "happiness_source_year": [2024] * 4,
+            }
+        )
+    )
+    analytics = AnalyticsService(store)
+
+    germany = analytics.get_historical_trends(ProfileQuery(min_n=2), ["DEU"])["series"][0]
+    sizes = {metric: counts[5] for metric, counts in germany["sample_sizes"].items()}
+    assert sizes == {
+        "median_ppp_usd": 1,
+        "median_usd": 2,
+        "remote_flexible_pct": 3,
+        "stack_adoption_pct": 2,
+    }
+    assert germany["median_usd"][5] == 60_000.0
+    assert germany["median_ppp_usd"][5] is None
+    assert germany["remote_flexible_pct"][5] == 66.67
+
+    role = analytics.get_role_decision_matrix(ProfileQuery(min_n=2))[0]
+    assert (role.salary.median_usd, role.salary.median_ppp_usd) == (60_000.0, None)
+    assert (role.salary.n_measured, role.salary.n_measured_ppp) == (2, 1)
+    assert role.share_pct == 100.0
+
+    strict = ProfileQuery(min_n=3)
+    assert analytics.get_language_quadrant(strict) == []
+    assert analytics.get_education_payoff(strict)[0]["salary"].median_usd is None
+    assert analytics.get_experience_salary_density(strict)["percentiles"]["p50"][0] is None

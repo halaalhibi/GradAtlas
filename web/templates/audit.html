@@ -85,16 +85,16 @@
             <td data-l="Fix"><code>pd.read_csv(..., encoding="utf-8-sig", dtype={id_col: "string"}, na_values=...)</code></td>
           </tr>
           <tr>
-            <td data-l="Stage"><b>1 · SchemaUnifier</b></td>
-            <td data-l="Problem">8-year schema drift across 2019–2026 (537 distinct raw columns across editions)</td>
-            <td data-l="Example"><code>Respondent</code>→<code>ResponseId</code>, <code>DevType</code>→<code>Role</code>, <code>CompTotal</code>→<code>Compensation</code>, <code>RemoteWork</code>→<code>WorkSetting</code></td>
-            <td data-l="Fix">Per-year canonical mapping into unified columns before <code>pd.concat()</code> while preserving raw source columns</td>
-          </tr>
-          <tr>
-            <td data-l="Stage"><b>2 · ReplayDeduplicator</b></td>
+            <td data-l="Stage"><b>1 · ReplayDeduplicator</b></td>
             <td data-l="Problem">Exact full-row re-exports vs. conflicting duplicate primary keys</td>
             <td data-l="Example">Identical row twice vs. same <code>(survey_year, response_id)</code> with different salaries</td>
             <td data-l="Fix">Drop exact replays via <code>df.duplicated()</code>; quarantine all rows in conflicting ID groups via <code>duplicated(subset=..., keep=False)</code></td>
+          </tr>
+          <tr>
+            <td data-l="Stage"><b>2 · SchemaUnifier</b></td>
+            <td data-l="Problem">8-year schema drift across 2019–2026 (537 distinct raw columns across editions)</td>
+            <td data-l="Example"><code>Respondent</code>→<code>ResponseId</code>, <code>DevType</code>→<code>Role</code>, <code>CompTotal</code>→<code>Compensation</code>, <code>RemoteWork</code>→<code>WorkSetting</code></td>
+            <td data-l="Fix">Per-year canonical mapping into unified columns before <code>pd.concat()</code> while preserving raw source columns</td>
           </tr>
           <tr>
             <td data-l="Stage"><b>3 · IdentityValidator</b></td>
@@ -106,13 +106,13 @@
             <td data-l="Stage"><b>4 · ProfileNormalizer</b></td>
             <td data-l="Problem">String experience bounds, curly vs. straight apostrophes in degrees, 15 remote phrasings + 2020–2021 gap, semicolon multi-roles</td>
             <td data-l="Example"><code>"Less than 1 year"</code>, <code>"Bachelor’s"</code> vs <code>"Bachelor's"</code>, <code>"Hybrid (leans heavy...)"</code></td>
-            <td data-l="Fix"><code>.str.strip().str.casefold()</code>, <code>.map()</code> to <code>0.5</code>/<code>50.0</code> + <code>pd.cut</code> bands, <code>np.select</code>, 14 canonical roles; unmeasured 2020–2021 remote stays <code>NA</code></td>
+            <td data-l="Fix"><code>.str.strip().str.casefold()</code>, <code>.replace()</code> to <code>0.5</code>/<code>50.0</code>, <code>np.select</code> bands, 14 canonical roles; unmeasured 2020–2021 remote stays <code>NA</code></td>
           </tr>
           <tr>
             <td data-l="Stage"><b>5 · CompensationNormalizer</b></td>
             <td data-l="Problem">156 currencies, weekly/monthly/yearly pay, 10,037 missing SO USD conversions recovered, broken tokens, and <code>$1</code>/<code>$999M</code> troll outliers</td>
             <td data-l="Example"><code>"TRY\tTurkish lira"</code> + <code>"Monthly"</code>, <code>"none\tFaroese krona"</code>, <code>$999,999,999</code></td>
-            <td data-l="Fix"><code>.str.extract(r"^([A-Z]{3})")</code> × frequency factor ÷ annual World Bank FX; unknown units or <code>&lt;$1k</code>/<code>&gt;$1M</code> → <code>NaN</code> + <code>review_flag=True</code> (never <code>0</code>)</td>
+            <td data-l="Fix"><code>.str.extract(r"^([A-Z]{3})")</code> × frequency factor ÷ annual World Bank FX, with stale official pegs (e.g. Iran) replaced by the survey's own rate; unknown units or <code>&lt;$1k</code>/<code>&gt;$1M</code> → <code>NaN</code> + <code>review_flag=True</code> (never <code>0</code>)</td>
           </tr>
           <tr>
             <td data-l="Stage"><b>6 · CountryMacroJoiner</b></td>
@@ -148,8 +148,8 @@
           <tr>
             <td data-l="Artifact"><code>data/processed/clean_responses.parquet</code></td>
             <td data-l="Engine">PyArrow + Polars</td>
-            <td data-l="Contents">Zstd-compressed columnar table (9.45 MB vs. 1.06 GB raw files — 112× smaller) preserving exact binary dtypes</td>
-            <td data-l="Role"><code>pl.scan_parquet().filter(...).select(...)</code> loads only needed columns and matching rows for sub-20ms medians, IQRs &amp; trends</td>
+            <td data-l="Contents">Zstd-compressed columnar table (about 9.9 MB vs. 1.06 GB raw files — over 100× smaller) preserving exact binary dtypes</td>
+            <td data-l="Role"><code>pl.scan_parquet().filter(...).select(...)</code> loads only needed columns and matching rows before Pandas computes medians, IQRs &amp; trends</td>
           </tr>
         </tbody>
       </table>

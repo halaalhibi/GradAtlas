@@ -7,8 +7,8 @@ import sys
 from dataclasses import asdict, is_dataclass
 from pathlib import Path
 
-from config import AppConfig
-from domain.errors import GradAtlasError, ValidationError
+from config import AppConfig, validate_port
+from domain.errors import GradAtlasError
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -67,7 +67,15 @@ def main(argv: list[str] | None = None) -> int:
             from pipeline.fetcher import fetch_all_datasets
 
             years = tuple(args.years) if args.years else None
-            results = fetch_all_datasets(config.raw_data_dir, years=years, force=args.force)
+            results = fetch_all_datasets(
+                config.raw_data_dir,
+                years=years,
+                force=args.force,
+                on_progress=lambda r: print(
+                    f"{'cached' if r.cached else 'downloaded':<10} {r.path.name} ({r.bytes_size / 1e6:.1f} MB)",
+                    flush=True,
+                ),
+            )
             print(f"Downloaded/checked {len(results)} files")
 
         elif args.command == "ingest":
@@ -85,9 +93,7 @@ def main(argv: list[str] | None = None) -> int:
             from web.app import create_app
 
             host = args.host or config.host
-            port = args.port if args.port is not None else config.port
-            if not (1 <= port <= 65535):
-                raise ValidationError(f"Port must be between 1 and 65535 (received {port}).")
+            port = validate_port(args.port if args.port is not None else config.port)
             uvicorn.run(create_app(config), host=host, port=port)
 
         elif args.command == "audit":
@@ -103,7 +109,7 @@ def main(argv: list[str] | None = None) -> int:
             print("quarantined:     ", summary.quarantined_rows)
             print("kept:            ", summary.kept_rows)
             print("salary coverage: ", summary.salary_coverage_pct, "%")
-            if summary.kept_rows + summary.replays_removed + summary.quarantined_rows != summary.raw_rows:
+            if not summary.reconciled:
                 print("WARNING: rows do not add up!")
             print("Quarantine reasons:")
             for reason, count in summary.quarantine_reasons.items():

@@ -12,6 +12,7 @@ from pipeline.steps import (
     CompensationNormalizer,
     CountryMacroJoiner,
     IdentityValidator,
+    ProfileNormalizer,
     ReplayDeduplicator,
     SchemaUnifier,
 )
@@ -268,3 +269,21 @@ def test_stale_official_peg_is_replaced_without_distorting_ppp() -> None:
     assert math.isclose(by_id.loc["peg", "salary_ppp_usd"], 42_000_000.0 / (0.25 * 2_100.0))
     assert math.isclose(by_id.loc["abroad", "salary_ppp_usd"], 10_000.0 / 0.80)
     assert math.isclose(by_id.loc["legacy_kuna", "salary_ppp_usd"], 57_000.0 / 0.50)
+
+
+def test_profile_normalizer_keeps_unspecified_degrees_missing() -> None:
+    degrees = {
+        "Bachelor’s degree (B.A., B.S., B.Eng., etc.)": "bachelors",
+        "Professional degree (JD, MD, etc.)": "professional",
+        "Professional degree (JD, MD, Ph.D, Ed.D, etc.)": "doctoral",
+        "Some college/university study without earning a degree": "non_degree",
+        "Something else": None,
+        "Other (please specify):": None,
+        "Other, please specify": None,
+    }
+    context = make_context(pd.DataFrame({"survey_year": 2024, "EdLevel": list(degrees)}))
+    SchemaUnifier().apply(context)
+    ProfileNormalizer().apply(context)
+
+    actual = [None if pd.isna(value) else value for value in context.frame["ed_level"]]
+    assert actual == list(degrees.values())

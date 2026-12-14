@@ -127,10 +127,6 @@ class ParquetAnalyticsStore(AnalyticsStore):
             return pl.lit(True)
         return pl.all_horizontal(exprs)
 
-    def scan_filtered(self, query: ProfileQuery) -> pl.LazyFrame:
-        """Apply unified year, experience, education, work-mode, role, and language filters lazily."""
-        return self.scan().filter(self._build_filter_expr(query))
-
     def query_columns(
         self,
         query: ProfileQuery,

@@ -9,11 +9,21 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from config import AppConfig
+from config import AppConfig, SURVEY_YEARS
 from domain.errors import GradAtlasError
 from web.dependencies import build_container
 from web.routes_api import api_router
 from web.routes_pages import pages_router
+
+
+class RevalidatedStaticFiles(StaticFiles):
+    """Static files that browsers re-check on every load, so an update never mixes old and new modules."""
+
+    def file_response(self, *args: object, **kwargs: object) -> Response:
+        """Return the normal ETag-enabled response with caching limited to revalidation."""
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
 
 
 def _is_api_request(request: Request) -> bool:
@@ -72,8 +82,9 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     )
     app.state.container = build_container(effective_config)
     app.state.templates = Jinja2Templates(directory=str(web_dir / "templates"))
+    app.state.templates.env.globals["survey_years"] = SURVEY_YEARS
 
-    app.mount("/static", StaticFiles(directory=str(web_dir / "static")), name="static")
+    app.mount("/static", RevalidatedStaticFiles(directory=str(web_dir / "static")), name="static")
     app.include_router(pages_router)
     app.include_router(api_router)
 

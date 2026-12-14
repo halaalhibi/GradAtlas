@@ -1,23 +1,25 @@
 """Historical 2019-2026 market trajectories and job-role, tech-stack, and degree-payoff analytics service."""
 
+from dataclasses import replace
 import math
 
 import numpy as np
 import pandas as pd
 
 from config import SURVEY_YEARS
+from domain.contracts import AnalyticsStore
 from domain.errors import ValidationError
 from domain.models import EDUCATION_LEVEL_LABELS, ProfileQuery, RoleBreakdownRow
-from services.ranking_service import (
-    _EDUCATION_ORDER,
-    _explode_semicolon_pairs,
-    _safe_float,
-    _validate_iso_code,
+from services.aggregations import (
+    EDUCATION_ORDER,
     compute_grouped_salary_stats,
     compute_provenance,
     compute_role_breakdown,
+    explode_semicolon_pairs,
+    safe_float,
+    suppress_small_samples,
+    validate_iso_code,
 )
-from storage.parquet_store import ParquetAnalyticsStore
 
 _DEFAULT_TREND_COUNTRIES: tuple[str, ...] = ("USA", "DEU", "GBR", "CAN", "NLD")
 _DENSITY_X_BINS: tuple[float, ...] = (-0.1, 1.5, 3.5, 5.5, 8.5, 12.5, 17.5, 24.5, 100.0)
@@ -31,7 +33,7 @@ def _validate_optional_country(country_iso: str | None) -> str | None:
     cleaned = country_iso.strip()
     if not cleaned:
         return None
-    return _validate_iso_code(cleaned)
+    return validate_iso_code(cleaned)
 
 
 def _match_language_mask(
@@ -55,94 +57,49 @@ def _match_language_mask(
     return mask
 
 
-def _build_trend_series_for_frame(
+def _yearly_metric(
     df: pd.DataFrame,
-    lang_base_df: pd.DataFrame,
+    column: str,
+    how: str,
+    years: list[int],
+    min_n: int,
+) -> tuple[list[float | None], list[int]]:
+    """Aggregate one column per survey year, returning values (None below `min_n`) and answer counts."""
+    answered = df.loc[df[column].notna()].groupby("survey_year")[column]
+    counts = answered.size().reindex(years, fill_value=0)
+    values = answered.agg(how).reindex(years).where(counts >= min_n)
+    return [safe_float(v) for v in values], [int(n) for n in counts]
+
+
+def _build_trend_series(
+    df: pd.DataFrame,
+    lang_df: pd.DataFrame,
     years: list[int],
     min_n: int,
     *,
     country_iso: str,
     country_name: str,
 ) -> dict[str, object]:
-    """Aggregate one country or global annual trajectory preserving None gaps below min_n."""
-    if not df.empty:
-        usd_agg = (
-            df.loc[df["salary_usd_annual"].notna()]
-            .groupby("survey_year", sort=False)["salary_usd_annual"]
-            .agg(["count", "median"])
-        )
-        ppp_agg = (
-            df.loc[df["salary_ppp_usd"].notna()]
-            .groupby("survey_year", sort=False)["salary_ppp_usd"]
-            .agg(["count", "median"])
-        )
-        wm = df.loc[df["work_mode"].notna(), ["survey_year", "work_mode"]].copy()
-        if not wm.empty:
-            wm["is_flex"] = wm["work_mode"].isin(["remote", "hybrid"])
-            rem_agg = wm.groupby("survey_year", sort=False)["is_flex"].agg(["count", "sum"])
-        else:
-            rem_agg = pd.DataFrame(columns=["count", "sum"])
-    else:
-        usd_agg = pd.DataFrame(columns=["count", "median"])
-        ppp_agg = pd.DataFrame(columns=["count", "median"])
-        rem_agg = pd.DataFrame(columns=["count", "sum"])
-
-    if not lang_base_df.empty:
-        lang_agg = lang_base_df.groupby("survey_year", sort=False)["_lang_match"].agg(["count", "sum"])
-    else:
-        lang_agg = pd.DataFrame(columns=["count", "sum"])
-
-    median_ppp_usd: list[float | None] = []
-    median_usd: list[float | None] = []
-    remote_flexible_pct: list[float | None] = []
-    stack_adoption_pct: list[float | None] = []
-    n_measured: list[int] = []
-
-    for yr in years:
-        if yr in usd_agg.index:
-            u_cnt = int(usd_agg.loc[yr, "count"])
-            u_med = _safe_float(usd_agg.loc[yr, "median"]) if u_cnt >= min_n else None
-        else:
-            u_cnt = 0
-            u_med = None
-        n_measured.append(u_cnt)
-        median_usd.append(u_med)
-
-        if yr in ppp_agg.index and int(ppp_agg.loc[yr, "count"]) >= min_n:
-            median_ppp_usd.append(_safe_float(ppp_agg.loc[yr, "median"]))
-        else:
-            median_ppp_usd.append(None)
-
-        if yr in rem_agg.index and int(rem_agg.loc[yr, "count"]) >= min_n:
-            r_cnt = int(rem_agg.loc[yr, "count"])
-            r_flex = int(rem_agg.loc[yr, "sum"])
-            remote_flexible_pct.append(round((100.0 * r_flex) / r_cnt, 2))
-        else:
-            remote_flexible_pct.append(None)
-
-        if yr in lang_agg.index and int(lang_agg.loc[yr, "count"]) >= min_n:
-            l_cnt = int(lang_agg.loc[yr, "count"])
-            l_hit = int(lang_agg.loc[yr, "sum"])
-            stack_adoption_pct.append(round((100.0 * l_hit) / l_cnt, 2))
-        else:
-            stack_adoption_pct.append(None)
-
+    """Build one country or global trajectory where every metric carries its own sample sizes."""
+    metrics = {
+        "median_ppp_usd": _yearly_metric(df, "salary_ppp_usd", "median", years, min_n),
+        "median_usd": _yearly_metric(df, "salary_usd_annual", "median", years, min_n),
+        "remote_flexible_pct": _yearly_metric(df, "_flexible_pct", "mean", years, min_n),
+        "stack_adoption_pct": _yearly_metric(lang_df, "_uses_stack_pct", "mean", years, min_n),
+    }
     return {
         "country_iso": country_iso,
         "country_name": country_name,
-        "median_ppp_usd": median_ppp_usd,
-        "median_usd": median_usd,
-        "remote_flexible_pct": remote_flexible_pct,
-        "stack_adoption_pct": stack_adoption_pct,
-        "n_measured": n_measured,
+        **{name: values for name, (values, _) in metrics.items()},
+        "sample_sizes": {name: counts for name, (_, counts) in metrics.items()},
     }
 
 
 class AnalyticsService:
     """Executes global and country-scoped career analytics over the cleaned survey corpus."""
 
-    def __init__(self, store: ParquetAnalyticsStore) -> None:
-        """Bind service to the Parquet analytics store."""
+    def __init__(self, store: AnalyticsStore) -> None:
+        """Bind service to a columnar analytics store."""
         self.store = store
 
     def get_historical_trends(
@@ -156,7 +113,7 @@ class AnalyticsService:
             for raw in country_isos:
                 if not isinstance(raw, str) or not raw.strip():
                     continue
-                code = _validate_iso_code(raw)
+                code = validate_iso_code(raw)
                 if code not in normalized:
                     normalized.append(code)
         if not normalized:
@@ -185,62 +142,38 @@ class AnalyticsService:
         joiner = " + " if query.language_match == "all" else " / "
         stack_label = joiner.join(target_langs)
 
-        if query.languages:
-            lang_raw = self.store.query_columns(
+        # Adoption needs everyone who answered the language question, not only users of the stack.
+        lang_df = (
+            self.store.query_columns(
                 query,
                 ("survey_year", "country_iso", "languages_clean"),
                 include_years=False,
                 include_languages=False,
             )
-        else:
-            lang_raw = df[["survey_year", "country_iso", "languages_clean"]] if not df.empty else pd.DataFrame(
-                columns=["survey_year", "country_iso", "languages_clean"]
-            )
+            if query.languages
+            else df[["survey_year", "country_iso", "languages_clean"]]
+        )
+        lang_df = lang_df.loc[lang_df["languages_clean"].notna()].copy()
+        uses_stack = _match_language_mask(lang_df["languages_clean"], target_langs, query.language_match)
+        lang_df["_uses_stack_pct"] = 100.0 * uses_stack.astype("float64")
 
-        if not lang_raw.empty:
-            has_lang = lang_raw["languages_clean"].notna() & (
-                lang_raw["languages_clean"].astype("string").str.strip() != ""
-            )
-            lang_base = lang_raw.loc[has_lang, ["survey_year", "country_iso", "languages_clean"]].copy()
-            lang_base["_lang_match"] = _match_language_mask(
-                lang_base["languages_clean"],
-                target_langs,
-                query.language_match,
-            )
-        else:
-            lang_base = pd.DataFrame(columns=["survey_year", "country_iso", "_lang_match"])
+        flexible = df["work_mode"].isin(["remote", "hybrid"]).astype("float64")
+        df["_flexible_pct"] = (100.0 * flexible).where(df["work_mode"].notna())
 
-        name_lookup: dict[str, str] = {}
-        if not df.empty:
-            names = (
-                df.loc[df["country_iso"].notna() & df["country_name"].notna()]
-                .groupby("country_iso", sort=False)["country_name"]
-                .last()
+        names = df.dropna(subset=["country_iso", "country_name"]).groupby("country_iso")["country_name"].last()
+        series_list = [
+            _build_trend_series(
+                df.loc[df["country_iso"] == iso],
+                lang_df.loc[lang_df["country_iso"] == iso],
+                years,
+                query.min_n,
+                country_iso=iso,
+                country_name=str(names.get(iso, iso)),
             )
-            name_lookup = {str(iso): str(name) for iso, name in names.items()}
-
-        series_list: list[dict[str, object]] = []
-        for iso in normalized:
-            sub = df.loc[df["country_iso"] == iso] if not df.empty else df
-            l_sub = lang_base.loc[lang_base["country_iso"] == iso] if not lang_base.empty else lang_base
-            series_list.append(
-                _build_trend_series_for_frame(
-                    sub,
-                    l_sub,
-                    years,
-                    query.min_n,
-                    country_iso=iso,
-                    country_name=name_lookup.get(iso, iso),
-                )
-            )
-
-        global_series = _build_trend_series_for_frame(
-            df,
-            lang_base,
-            years,
-            query.min_n,
-            country_iso="GLOBAL",
-            country_name="Global",
+            for iso in normalized
+        ]
+        global_series = _build_trend_series(
+            df, lang_df, years, query.min_n, country_iso="GLOBAL", country_name="Global"
         )
 
         return {
@@ -279,7 +212,10 @@ class AnalyticsService:
             include_exp_band=False,
             include_roles=False,
         )
-        return compute_role_breakdown(df, entry_pool_df=entry_pool_df)
+        return [
+            replace(row, salary=suppress_small_samples(row.salary, query.min_n))
+            for row in compute_role_breakdown(df, entry_pool_df=entry_pool_df)
+        ]
 
     def get_language_quadrant(
         self,
@@ -311,7 +247,7 @@ class AnalyticsService:
         else:
             entry_source = df
 
-        pairs = _explode_semicolon_pairs(df["languages_clean"], "language")
+        pairs = explode_semicolon_pairs(df["languages_clean"], "language")
         if pairs.empty:
             return []
 
@@ -324,52 +260,31 @@ class AnalyticsService:
             }
         )
 
-        totals = lang_frame.groupby("language", sort=False).size()
-        usd_agg = (
-            lang_frame.loc[lang_frame["salary_usd_annual"].notna()]
-            .groupby("language", sort=False)["salary_usd_annual"]
-            .agg(["count", "median"])
-        )
-        ppp_med = (
-            lang_frame.loc[lang_frame["salary_ppp_usd"].notna()]
-            .groupby("language", sort=False)["salary_ppp_usd"]
-            .median()
-        )
+        salary_by_language = compute_grouped_salary_stats(lang_frame, "language")
 
         entry_only = entry_source.loc[entry_source["exp_band"] == "0-2"]
-        entry_pairs = _explode_semicolon_pairs(entry_only["languages_clean"], "language")
+        entry_pairs = explode_semicolon_pairs(entry_only["languages_clean"], "language")
         entry_counts = entry_pairs["language"].value_counts()
 
-        summary = pd.DataFrame({"n": totals})
-        summary["n_measured"] = usd_agg["count"].reindex(summary.index).fillna(0).astype("int64")
-        summary["median_usd"] = usd_agg["median"].reindex(summary.index)
-        summary["median_ppp_usd"] = ppp_med.reindex(summary.index)
-        summary["entry_level_n"] = entry_counts.reindex(summary.index).fillna(0).astype("int64")
-
-        valid = summary.loc[
-            (summary["entry_level_n"] > 0)
-            & (summary["median_ppp_usd"].notna() | summary["median_usd"].notna())
-        ]
-        if valid.empty:
-            return []
-
-        min_floor = min(10, query.min_n)
-        filtered = valid.loc[valid["n_measured"] >= min_floor]
-        if len(filtered) >= 5:
-            valid = filtered
-
-        valid = valid.sort_values(by=["n", "n_measured"], ascending=[False, False]).head(int(top_k))
-
-        return [
-            {
-                "language": str(lang),
-                "entry_level_n": int(row["entry_level_n"]),
-                "median_ppp_usd": _safe_float(row["median_ppp_usd"]),
-                "median_usd": _safe_float(row["median_usd"]),
-                "n": int(row["n"]),
-            }
-            for lang, row in zip(valid.index.tolist(), valid.to_dict(orient="records"))
-        ]
+        rows: list[dict[str, object]] = []
+        for language, stats in salary_by_language.items():
+            shown = suppress_small_samples(stats, query.min_n)
+            entry_level_n = int(entry_counts.get(language, 0))
+            if entry_level_n == 0 or (shown.median_ppp_usd is None and shown.median_usd is None):
+                continue
+            rows.append(
+                {
+                    "language": language,
+                    "entry_level_n": entry_level_n,
+                    "median_ppp_usd": shown.median_ppp_usd,
+                    "median_usd": shown.median_usd,
+                    "n": stats.n_total,
+                    "n_measured": stats.n_measured,
+                    "n_measured_ppp": stats.n_measured_ppp,
+                }
+            )
+        rows.sort(key=lambda r: (-r["n"], r["language"]))
+        return rows[: int(top_k)]
 
     def get_experience_salary_density(
         self,
@@ -386,23 +301,20 @@ class AnalyticsService:
             country_isos=country_filter,
             include_exp_band=False,
         )
-        if df.empty:
-            return {
-                "x_labels": [],
-                "y_edges": [],
-                "cells": [],
-                "percentiles": {"p25": [], "p50": [], "p75": []},
-            }
+        empty: dict[str, object] = {
+            "currency_basis": "ppp",
+            "x_labels": [],
+            "y_edges": [],
+            "cells": [],
+            "percentiles": {"p25": [], "p50": [], "p75": []},
+        }
 
-        sal_col = "salary_ppp_usd" if bool(df["salary_ppp_usd"].notna().any()) else "salary_usd_annual"
+        # Countries without a PPP ratio fall back to nominal USD, which the payload states explicitly.
+        has_ppp = bool(df["salary_ppp_usd"].notna().any())
+        sal_col = "salary_ppp_usd" if has_ppp else "salary_usd_annual"
         valid = df.loc[df["years_pro"].notna() & df[sal_col].notna(), ["years_pro", sal_col]].copy()
         if valid.empty:
-            return {
-                "x_labels": [],
-                "y_edges": [],
-                "cells": [],
-                "percentiles": {"p25": [], "p50": [], "p75": []},
-            }
+            return empty
 
         valid["x_idx"] = pd.cut(
             valid["years_pro"].to_numpy(dtype=np.float64),
@@ -410,27 +322,19 @@ class AnalyticsService:
             labels=False,
             include_lowest=True,
         )
-        valid = valid.loc[valid["x_idx"].notna()].copy()
-        if valid.empty:
-            return {
-                "x_labels": [],
-                "y_edges": [],
-                "cells": [],
-                "percentiles": {"p25": [], "p50": [], "p75": []},
-            }
         valid["x_idx"] = valid["x_idx"].astype("int64")
 
-        # Compute per-bucket p25 / p50 / p75 curves vectorially.
+        # Percentile curves per experience bucket, blank where the bucket has fewer than min_n salaries.
+        buckets = valid.groupby("x_idx")[sal_col]
         pct_table = (
-            valid.groupby("x_idx", sort=True)[sal_col]
-            .quantile([0.25, 0.50, 0.75])
+            buckets.quantile([0.25, 0.50, 0.75])
             .unstack()
+            .where(buckets.size() >= query.min_n)
             .reindex(range(len(_DENSITY_X_LABELS)))
         )
-
-        p25_list = [_safe_float(pct_table.loc[i, 0.25]) if 0.25 in pct_table else None for i in range(len(_DENSITY_X_LABELS))]
-        p50_list = [_safe_float(pct_table.loc[i, 0.50]) if 0.50 in pct_table else None for i in range(len(_DENSITY_X_LABELS))]
-        p75_list = [_safe_float(pct_table.loc[i, 0.75]) if 0.75 in pct_table else None for i in range(len(_DENSITY_X_LABELS))]
+        p25_list, p50_list, p75_list = (
+            [safe_float(v) for v in pct_table[quantile]] for quantile in (0.25, 0.50, 0.75)
+        )
 
         # Size Y-axis cleanly to cover both the 97th percentile and max p75 curve without clipping.
         p97 = float(np.quantile(valid[sal_col].to_numpy(dtype=np.float64), 0.97))
@@ -463,6 +367,7 @@ class AnalyticsService:
                 ]
 
         return {
+            "currency_basis": "ppp" if has_ppp else "nominal",
             "x_labels": list(_DENSITY_X_LABELS),
             "y_edges": y_edges,
             "cells": cells,
@@ -498,7 +403,7 @@ class AnalyticsService:
         by_role_map: dict[str, list[dict[str, object]]] = {}
         with_ppp = valid.loc[valid["salary_ppp_usd"].notna() & valid["roles_clean"].notna()]
         if not with_ppp.empty:
-            role_pairs = _explode_semicolon_pairs(with_ppp["roles_clean"], "role")
+            role_pairs = explode_semicolon_pairs(with_ppp["roles_clean"], "role")
             if not role_pairs.empty:
                 r_ids = role_pairs["_row"]
                 ed_role_df = pd.DataFrame(
@@ -518,21 +423,23 @@ class AnalyticsService:
                     by_role_map[str(ed_key)] = [
                         {
                             "role": str(rec["role"]),
-                            "median_ppp_usd": _safe_float(rec["median"]),
+                            "median_ppp_usd": (
+                                safe_float(rec["median"]) if rec["count"] >= query.min_n else None
+                            ),
                             "n": int(rec["count"]),
                         }
                         for rec in grp.to_dict(orient="records")
                     ]
 
         degrees: list[dict[str, object]] = []
-        for ed in _EDUCATION_ORDER:
+        for ed in EDUCATION_ORDER:
             if ed not in stats_by_ed:
                 continue
             degrees.append(
                 {
                     "ed_level": ed,
                     "label": EDUCATION_LEVEL_LABELS[ed],
-                    "salary": stats_by_ed[ed],
+                    "salary": suppress_small_samples(stats_by_ed[ed], query.min_n),
                     "by_role": by_role_map.get(ed, []),
                 }
             )

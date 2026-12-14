@@ -54,9 +54,7 @@ _CANONICAL_ROLE_BY_CASEFOLD: dict[str, str] = {
 }
 
 _MAX_MIN_SAMPLE_SIZE: int = 10_000
-
-
-_MAX_FILTER_TOKENS: int = 50
+_MAX_FILTER_TOKENS: int = 100
 _MAX_TOKEN_LENGTH: int = 100
 
 
@@ -282,6 +280,11 @@ class AuditRunSummary:
     latest_ppp_year: int | None = None
     latest_happiness_year: int | None = None
 
+    @property
+    def reconciled(self) -> bool:
+        """Verify global row conservation (kept + replays + quarantined == raw_rows)."""
+        return self.kept_rows + self.replays_removed + self.quarantined_rows == self.raw_rows
+
 
 @dataclass(frozen=True, slots=True)
 class QuarantineRecord:
@@ -325,6 +328,7 @@ class SalaryStats:
     p75_ppp_usd: float | None
     iqr_ppp_usd: float | None
     pooled_mean_ppp_usd: float | None
+    n_measured_ppp: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -335,7 +339,7 @@ class CountryRankRow:
     country_iso: str
     country_name: str
     composite_score: float
-    score_breakdown: dict[str, float]
+    score_breakdown: dict[str, float | None]
     salary: SalaryStats
     remote_flexible_pct: float | None
     remote_measured_n: int
@@ -365,6 +369,7 @@ class RoleBreakdownRow:
     role: str
     n_total: int
     n_measured: int
+    share_pct: float
     entry_level_share_pct: float | None
     salary: SalaryStats
     remote_flexible_pct: float | None

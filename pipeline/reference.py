@@ -364,19 +364,6 @@ STATIC_FX_FALLBACKS: dict[str, dict[int, float]] = {
 }
 
 
-def resolve_country_iso(raw_name: str | None) -> tuple[str | None, str | None]:
-    """Resolve a raw country string to its canonical `(country_iso, country_name)` pair."""
-    if raw_name is None:
-        return None, None
-    key = str(raw_name).strip().casefold()
-    if not key or key in NON_GEOGRAPHIC_COUNTRIES:
-        return None, None
-    iso = COUNTRY_ALIAS_TO_ISO3.get(key)
-    if iso is None:
-        return None, None
-    return iso, ISO3_TO_CANONICAL_NAME[iso]
-
-
 def _read_world_bank_raw_csv(zip_path: Path) -> tuple[pd.DataFrame, set[str] | None]:
     """Extract the indicator CSV (skipping 4 metadata rows) and optional real-country ISO set."""
     zip_path = Path(zip_path)

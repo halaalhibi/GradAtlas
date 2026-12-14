@@ -45,6 +45,13 @@ class DatasetNotReadyError(GradAtlasError):
     error_code = "dataset_not_ready"
 
 
+class IngestionInProgressError(GradAtlasError):
+    """Raised when an ingestion is requested while another one is still running."""
+
+    status_code = 409
+    error_code = "ingestion_in_progress"
+
+
 class DataFetchError(GradAtlasError):
     """Raised when downloading or verifying upstream raw datasets fails."""
 

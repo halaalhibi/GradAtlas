@@ -49,7 +49,7 @@ function savePrio() {
 function drawPrio() {
   $("prio").innerHTML = prio
     .map(
-      ([k, w], i) => `<li draggable="true" data-i="${i}"><span aria-hidden="true" style="color:var(--mut)">⋮⋮</span><span>${LABEL[k]}</span><span class="w">${w}%</span><span class="row" style="gap:4px"><button type="button" data-u="${i}" aria-label="Move ${LABEL[k]} up">↑</button><button type="button" data-d="${i}" aria-label="Move ${LABEL[k]} down">↓</button></span><input type="range" min="0" max="100" step="5" value="${w}" data-s="${i}" draggable="false" aria-label="${LABEL[k]} weight"></li>`,
+      ([k, w], i) => `<li draggable="true" data-i="${i}"><span aria-hidden="true" style="color:var(--mut)">⋮⋮</span><span${k === "demand" ? ' title="How many matching developers answered from that country (log scale)"' : ""}>${LABEL[k]}</span><span class="w">${w}%</span><span class="row" style="gap:4px"><button type="button" data-u="${i}" aria-label="Move ${LABEL[k]} up">↑</button><button type="button" data-d="${i}" aria-label="Move ${LABEL[k]} down">↓</button></span><input type="range" min="0" max="100" step="5" value="${w}" data-s="${i}" draggable="false" aria-label="${LABEL[k]} weight"></li>`,
     )
     .join("");
 }

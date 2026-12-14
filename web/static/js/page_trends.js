@@ -6,10 +6,12 @@
  * Reads GET /api/v1/trends?country=USA&country=DEU ->
  *   { years: [2019, ..., 2026],
  *     series: [{country_iso, country_name, median_ppp_usd: [...], median_usd: [...],
- *               remote_flexible_pct: [...], stack_adoption_pct: [...], n_measured: [...]}],
+ *               remote_flexible_pct: [...], stack_adoption_pct: [...],
+ *               sample_sizes: {<metric>: [...]}}],
  *     global: {same fields, country_name "Global"},
  *     stack_label: "Python" }
- *   Every list has one value per year; null means "no data that year".
+ *   Every list has one value per year; null means "not asked" or "fewer than min_n answers";
+ *   `sample_sizes` has the answer count behind each metric.
  */
 
 import { $, esc, apiGet, toParams, getState, writeStateToUrl, initGlobalShell, handleApiError, setProvenance, setPressed, loadCatalog, countryPicker } from "./state.js";
@@ -61,6 +63,8 @@ function render() {
     return;
   }
   const values = list.map(valuesOf);
+  const counts = list.map((s) => (s.sample_sizes || {})[FIELD[metric]] || []);
+  const minN = getState().min_n;
   setChart("c-trend", {
     grid: { left: 8, right: 16, top: 10, bottom: 40, containLabel: true },
     legend: leg(),
@@ -86,18 +90,21 @@ function render() {
   $("yoy-rows").innerHTML = years.map((year, j) => {
     const cells = list.map((s, i) => {
       const v = values[i][j];
-      const n = (s.n_measured || [])[j];
-      if (v == null) return '<td class="n">—<small>no data</small></td>';
+      const n = counts[i][j];
+      if (v == null) return `<td class="n">—<small>${n ? `only n=${formatN(n)}` : "no data"}</small></td>`;
       const prev = j ? values[i][j - 1] : null;
       let delta = "";
       if (prev != null && prev !== 0) {
         const d = isPct() ? +(v - prev).toFixed(1) : Math.round((v / prev - 1) * 100);
-        delta = ` <span class="${d >= 0 ? "up" : "dn"}">${d >= 0 ? "▲" : "▼"}${Math.abs(d)}${isPct() ? " pts" : "%"}</span>`;
+        const unit = isPct() ? " pts" : "%";
+        delta = d === 0 ? ` <span>=0${unit}</span>` : ` <span class="${d > 0 ? "up" : "dn"}">${d > 0 ? "▲" : "▼"}${Math.abs(d)}${unit}</span>`;
       }
       return `<td class="n">${fmt(v)}${delta}<small>n=${formatN(n)}</small></td>`;
     }).join("");
     const empty = values.every((v) => v[j] == null);
-    const note = empty ? (metric === "remote" ? "Remote work not asked this year" : "Not asked this year") : "";
+    const asked = counts.some((c) => c[j] > 0);
+    const missing = metric === "remote" ? "Remote work not asked this year" : "No answers this year";
+    const note = !empty ? "" : asked ? `Fewer than ${formatN(minN)} answers` : missing;
     return `<tr><td>${year}</td>${cells}<td><small style="display:inline">${note}</small></td></tr>`;
   }).join("");
 }

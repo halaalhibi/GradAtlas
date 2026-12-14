@@ -54,7 +54,7 @@
         <label class="fp"><span class="k">Experience</span><select id="f-exp"><option value="">Any</option><option value="0-2">New Grad (0–2 yrs)</option><option value="3-5">Junior (3–5 yrs)</option><option value="6-10">Mid-Level (6–10 yrs)</option><option value="10+">Senior+ (10+ yrs)</option></select></label>
         <label class="fp"><span class="k">Education</span><select id="f-ed"><option value="">Any</option><option value="bachelors">Bachelor's</option><option value="masters">Master's</option><option value="doctoral">Doctoral</option><option value="non_degree">Self-taught</option><option value="professional">Associate</option></select></label>
         <label class="fp"><span class="k">Work mode</span><select id="f-wm"><option value="">Any</option><option value="remote">Fully Remote</option><option value="hybrid">Hybrid</option><option value="in_person">In-Person</option></select></label>
-        <span class="fp" role="group" aria-label="Survey years"><span class="k">Years</span><select id="f-ys" aria-label="From year">{% for y in range(2019, 2027) %}<option{% if y == 2024 %} selected{% endif %}>{{ y }}</option>{% endfor %}</select><span class="dash" aria-hidden="true">–</span><select id="f-ye" aria-label="To year">{% for y in range(2019, 2027) %}<option{% if y == 2026 %} selected{% endif %}>{{ y }}</option>{% endfor %}</select></span>
+        <span class="fp" role="group" aria-label="Survey years"><span class="k">Years</span><select id="f-ys" aria-label="From year">{% for y in survey_years %}<option{% if y == 2024 %} selected{% endif %}>{{ y }}</option>{% endfor %}</select><span class="dash" aria-hidden="true">–</span><select id="f-ye" aria-label="To year">{% for y in survey_years %}<option{% if loop.last %} selected{% endif %}>{{ y }}</option>{% endfor %}</select></span>
         <label class="fp"><span class="k">Min. answers</span><input id="f-minn" type="number" inputmode="numeric" min="1" max="10000" value="30"></label>
       </div>
       <div class="meta"><span class="pill" id="prov"></span><span class="err" id="f-err" role="alert"></span></div>
@@ -120,6 +120,11 @@
       setTimeout(hideBoot, 1200);
     })();
   </script>
-  {% block scripts %}{% endblock %}
+  {% block scripts %}
+  <script type="module">
+    import { initChrome } from "/static/js/state.js";
+    initChrome();
+  </script>
+  {% endblock %}
 </body>
 </html>

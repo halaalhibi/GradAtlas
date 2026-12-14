@@ -6,8 +6,8 @@
 
 GradAtlas helps graduating software and data engineers evaluate two connected career decisions:
 
-1. **Where to work (`/`, `/compare`, `/trends`):** Filter by target job role, tech stack (`ANY` / `ALL` matching), experience stage, degree, work mode, and year window, then rank countries on a weighted `0–100` composite score balancing **Purchasing-Power Parity (PPP) or Nominal USD pay**, **Quality of Life (World Happiness)**, **local developer market demand**, and **remote flexibility**.
-2. **Which job role, stack, and degree to target (`/analytics`):** Inspect entry-level hiring share versus compensation across 14 canonical job roles, programming language quadrants, 2D experience-by-salary density heatmaps (`p25`/`p50`/`p75`), degree payoff (`Bachelor's` vs. `Master's` vs. `Doctoral` vs. `Self-Taught`), and within-country local vs. remote salary arbitrage.
+1. **Where to work (`/`, `/compare`, `/trends`):** Filter by target job role, tech stack (`ANY` / `ALL` matching), experience stage, degree, work mode, and year window, then rank countries on a weighted `0–100` composite score balancing **Purchasing-Power Parity (PPP) or Nominal USD pay**, **Quality of Life (World Happiness)**, **local developer market demand** (estimated from the number of matching survey respondents), and **remote flexibility**.
+2. **Which job role, stack, and degree to target (`/analytics`):** Inspect the share of new graduates in each role versus compensation across 14 canonical job roles, programming language quadrants, 2D experience-by-salary density heatmaps (`p25`/`p50`/`p75`), degree payoff (`Bachelor's` vs. `Master's` vs. `Doctoral` vs. `Self-Taught`), and within-country local vs. remote salary arbitrage.
 3. **Glass-box data governance (`/audit`):** Every row is conserved (`kept + replays + quarantined == raw`), outliers are flagged as `NaN` rather than zero-filled, omitted survey questions (`2020–2021` `RemoteWork`) remain honest `null` gaps with missing-data sensitivity bounds, and every quarantined raw record is searchable through DuckDB.
 
 See [CLEANING_REPORT.md](CLEANING_REPORT.md) for the complete step-by-step data-cleaning report, per-year reconciliation table, and 16 real-world dirty-data fixes.
@@ -20,7 +20,7 @@ See [CLEANING_REPORT.md](CLEANING_REPORT.md) for the complete step-by-step data-
 | :--- | :--- | :--- |
 | **ETL & Cleaning** | **Python 3.13 + Pandas + NumPy** | Vectorized 6-stage `CleaningStep` pipeline (`pipeline/`), currency/FX recovery, ISO-3 harmonization, `many_to_one` macro join validation |
 | **Relational DB** | **DuckDB (`data/processed/gradatlas.duckdb`)** | ACID persistence of `clean_responses`, `audit_runs`, `quarantine_rows`, and `country_indicators` with primary-key integrity |
-| **Columnar Store** | **Parquet (Zstd) + Polars (`storage/parquet_store.py`)** | `9.45 MB` Zstd-compressed `clean_responses.parquet` (`112×` smaller than `1.06 GB` raw files) with lazy row-predicate & column projection pushdown |
+| **Columnar Store** | **Parquet (Zstd) + Polars (`storage/parquet_store.py`)** | `9.89 MB` Zstd-compressed `clean_responses.parquet` (`107×` smaller than `1.06 GB` raw files) with lazy row-predicate & column projection pushdown |
 | **Services** | **Vectorized Pandas + NumPy (`services/`)** | Country ranking, career dossiers, 2–4 country comparison & sensitivity bounds, 2019–2026 trends, role/stack/degree/arbitrage analytics |
 | **Web & API** | **FastAPI + Uvicorn + Jinja2 + Apache ECharts** | 5 HTML views, 15 typed `/api/v1/*` JSON/CSV endpoints, OpenAPI `/docs`, offline-vendored Apache ECharts + world map |
 
@@ -89,7 +89,7 @@ GradAtlas/
 ├── README.md                            # Project overview, setup instructions, and repository map
 ├── domain/                              # Core data models, error types, and abstract interfaces
 │   ├── __init__.py                      # Package initializer
-│   ├── errors.py                        # Structured GradAtlasError hierarchy (404/422/502/503/500)
+│   ├── errors.py                        # Structured GradAtlasError hierarchy (404/409/422/502/503/500)
 │   ├── models.py                        # Validated ProfileQuery, RankingWeights, and analytical DTOs
 │   └── contracts.py                     # ABCs: CleaningStep, MetadataRepository, AnalyticsStore
 ├── pipeline/                            # Auditable ETL ingestion & vectorized Pandas cleaning
@@ -105,6 +105,7 @@ GradAtlas/
 │   └── parquet_store.py                 # Zstd Parquet writer & Polars lazy predicate/column pushdown
 ├── services/                            # Vectorized Pandas/NumPy business logic & governance
 │   ├── __init__.py                      # Package initializer
+│   ├── aggregations.py                  # Shared salary stats, small-sample suppression, role & tag shares
 │   ├── ranking_service.py               # 0-100 country ranking, Country Dossier, Compare & CSV export
 │   ├── analytics_service.py             # 2019-2026 trends, role/language/density/degree/arbitrage lab
 │   └── audit_service.py                 # System readiness, ingestion orchestration & quarantine search

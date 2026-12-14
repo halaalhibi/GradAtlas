@@ -4,6 +4,8 @@ from fastapi.testclient import TestClient
 import pytest
 
 from config import AppConfig, MACRO_ASSETS, STACKOVERFLOW_ASSETS
+from domain.errors import DataFetchError
+from pipeline import fetcher
 from web.app import create_app
 import cli
 
@@ -117,3 +119,50 @@ def test_corrupt_raw_files_give_clean_errors(sample_raw_workspace, capsys, key) 
     assert cli.main(["--data-dir", str(sample_raw_workspace), "ingest"]) == 1
     error = capsys.readouterr().err
     assert error.startswith("Error:") and "corrupt" in error
+
+
+def test_selecting_every_known_language_is_a_valid_filter(api_client) -> None:
+    params = [("lang", f"Language {i}") for i in range(58)]
+    assert api_client.get("/api/v1/rankings", params=params).status_code == 200
+
+
+def test_error_and_setup_pages_still_load_the_header_controls(api_client, tmp_path) -> None:
+    setup_client = TestClient(create_app(AppConfig.for_data_dir(tmp_path / "empty")))
+    for response in [api_client.get("/missing"), setup_client.get("/")]:
+        assert "initChrome()" in response.text
+
+
+def test_second_ingestion_is_refused_while_one_is_running(api_client) -> None:
+    audit = api_client.app.state.container.audit
+    with audit._ingestion_lock:
+        response = api_client.post("/api/v1/admin/ingest?fetch_missing=false")
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "ingestion_in_progress"
+
+
+def test_interrupting_fetch_stops_the_remaining_downloads(tmp_path, monkeypatch) -> None:
+    started: list[str] = []
+
+    def fake_download(url, destination, timeout_seconds, cancelled=None) -> None:
+        started.append(url)
+        if len(started) > 1:
+            assert cancelled.wait(timeout=10)
+            raise DataFetchError("cancelled")
+        destination.write_bytes(b"data")
+
+    def interrupt(_result) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(fetcher, "_stream_download", fake_download)
+    with pytest.raises(KeyboardInterrupt):
+        fetcher.fetch_all_datasets(tmp_path, max_workers=2, on_progress=interrupt)
+
+    assert len(started) < len(fetcher.select_assets())
+    assert not list(tmp_path.glob("*.part"))
+
+
+def test_static_files_are_revalidated_so_updates_never_mix_modules(api_client) -> None:
+    first = api_client.get("/static/js/state.js")
+    assert first.headers["cache-control"] == "no-cache"
+    second = api_client.get("/static/js/state.js", headers={"If-None-Match": first.headers["etag"]})
+    assert second.status_code == 304

@@ -22,8 +22,8 @@ function drawer() {
 function renderChart() {
   if (!current || !drawer().classList.contains("open")) return;
   const bands = current.by_experience_band || [];
-  if (!bands.length) {
-    setChart("c-exp", { title: { text: "No experience breakdown for this country.", left: "center", top: "middle", textStyle: { color: T.mut, fontSize: 13, fontWeight: 400 } } });
+  if (!bands.some((b) => salaryOf(b.salary, "ppp").median != null || salaryOf(b.salary, "nominal").median != null)) {
+    setChart("c-exp", { title: { text: `No experience stage has ${formatN(getState().min_n)} salaries. Try a lower Min. answers.`, left: "center", top: "middle", textStyle: { color: T.mut, fontSize: 13, fontWeight: 400 } } });
     return;
   }
   const point = (b, mode) => {
@@ -62,10 +62,9 @@ function renderText(d) {
     ["Remote · hybrid · in-person", mix],
   ].map(([k, v]) => `<div class="card"><span class="note">${k}</span><b>${esc(v)}</b></div>`).join("");
 
-  const total = d.overall_salary && d.overall_salary.n_total;
   const roles = (d.top_roles || []).slice(0, 5);
   $("d-roles").innerHTML = roles.length
-    ? roles.map((r) => `<tr><td>${esc(r.role)}</td><td class="n">${total ? formatPct((100 * r.n_total) / total) : formatN(r.n_total)}</td></tr>`).join("")
+    ? roles.map((r) => `<tr><td>${esc(r.role)}</td><td class="n">${formatPct(r.share_pct)}</td></tr>`).join("")
     : '<tr><td colspan="2" class="note">No data.</td></tr>';
   const langs = (d.top_languages || []).slice(0, 5);
   $("d-langs").innerHTML = langs.length

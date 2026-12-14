@@ -8,19 +8,22 @@ from web.dependencies import ServiceContainer, get_container
 pages_router = APIRouter(tags=["pages"])
 
 
+def _render_view(request: Request, container: ServiceContainer, view: str) -> Response:
+    """Render one view template, or the bootstrap screen while no processed data exists."""
+    status = container.audit.get_system_status()
+    template = f"{view}.html" if status["ready"] else "bootstrap.html"
+    return request.app.state.templates.TemplateResponse(
+        request, template, {"active": view, "status": status}
+    )
+
+
 @pages_router.get("/")
 def render_ranker_page(
     request: Request,
     container: ServiceContainer = Depends(get_container),
 ) -> Response:
     """Render the Personal Country Ranker and Country Career Dossier view."""
-  
-    templates = request.app.state.templates
-    status = container.audit.get_system_status()
-    context = {"active": "ranker", "status": status}
-    if not status["ready"]:
-        return templates.TemplateResponse(request, "bootstrap.html", context)
-    return templates.TemplateResponse(request, "ranker.html", context)
+    return _render_view(request, container, "ranker")
 
 
 @pages_router.get("/compare")
@@ -29,13 +32,7 @@ def render_compare_page(
     container: ServiceContainer = Depends(get_container),
 ) -> Response:
     """Render the 2–4 Country Head-to-Head Showdown view."""
-  
-    templates = request.app.state.templates
-    status = container.audit.get_system_status()
-    context = {"active": "compare", "status": status}
-    if not status["ready"]:
-        return templates.TemplateResponse(request, "bootstrap.html", context)
-    return templates.TemplateResponse(request, "compare.html", context)
+    return _render_view(request, container, "compare")
 
 
 @pages_router.get("/trends")
@@ -44,13 +41,7 @@ def render_trends_page(
     container: ServiceContainer = Depends(get_container),
 ) -> Response:
     """Render the 2019–2026 Historical Market Trajectory view."""
- 
-    templates = request.app.state.templates
-    status = container.audit.get_system_status()
-    context = {"active": "trends", "status": status}
-    if not status["ready"]:
-        return templates.TemplateResponse(request, "bootstrap.html", context)
-    return templates.TemplateResponse(request, "trends.html", context)
+    return _render_view(request, container, "trends")
 
 
 @pages_router.get("/analytics")
@@ -59,13 +50,7 @@ def render_analytics_page(
     container: ServiceContainer = Depends(get_container),
 ) -> Response:
     """Render the Job Role, Tech Stack, Degree Payoff, and Remote Arbitrage Lab view."""
-  
-    templates = request.app.state.templates
-    status = container.audit.get_system_status()
-    context = {"active": "analytics", "status": status}
-    if not status["ready"]:
-        return templates.TemplateResponse(request, "bootstrap.html", context)
-    return templates.TemplateResponse(request, "analytics.html", context)
+    return _render_view(request, container, "analytics")
 
 
 @pages_router.get("/audit")
@@ -74,10 +59,4 @@ def render_audit_page(
     container: ServiceContainer = Depends(get_container),
 ) -> Response:
     """Render the Data Engineering Reconciliation and Quarantine Trust Ledger view."""
-  
-    templates = request.app.state.templates
-    status = container.audit.get_system_status()
-    context = {"active": "audit", "status": status}
-    if not status["ready"]:
-        return templates.TemplateResponse(request, "bootstrap.html", context)
-    return templates.TemplateResponse(request, "audit.html", context)
+    return _render_view(request, container, "audit")

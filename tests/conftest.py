@@ -142,6 +142,10 @@ def sample_raw_workspace(tmp_path: Path) -> Path:
                 }
             )
 
+        # The real 2020 and 2021 surveys did not ask about remote work.
+        if year in (2020, 2021):
+            frame = frame.drop(columns=["WorkRemote", "RemoteWork"], errors="ignore")
+
         frame.to_csv(raw_dir / filename, index=False, encoding="utf-8-sig")
 
     _write_world_bank_zip(

@@ -64,7 +64,7 @@ function drawCards() {
       <dt>Median nominal</dt><dd>${formatK(u.median)}<small>${formatIqr(u.p25, u.p75)}</small></dd>
       <dt>Happiness</dt><dd>${c.happiness_score != null ? Number(c.happiness_score).toFixed(1) : "—"}<small>of 10</small></dd>
       <dt>Remote flexible</dt><dd>${formatPct(c.remote_flexible_pct)}</dd>
-      <dt>Salary coverage</dt><dd>${formatPct(p.coverage)}<small>${formatN(p.n)} of ${formatN(p.total)}</small></dd></dl></div>`;
+      <dt>Salary coverage</dt><dd>${formatPct(p.coverage)}<small>${formatN(u.n)} of ${formatN(u.total)}</small></dd></dl></div>`;
   }).join("");
 }
 
@@ -72,7 +72,7 @@ function drawCards() {
 
 function drawCurve() {
   const curves = byIso(data.pay_curves);
-  const isos = ordered().filter((iso) => curves[iso] && (curves[iso].bands || []).length);
+  const isos = ordered().filter((iso) => curves[iso] && (curves[iso].bands || []).some((b) => salaryOf(b.salary, "ppp").median != null));
   if (!isos.length) {
     setEmpty("c-curve", true, "No pay curve for these countries", "Try a lower Min. answers or a wider year range.");
     return;
@@ -93,7 +93,7 @@ function drawCurve() {
     ];
   });
   setChart("c-curve", {
-    grid: { left: 8, right: 16, top: 10, bottom: 40, containLabel: true },
+    grid: { left: 8, right: 48, top: 10, bottom: 40, containLabel: true },
     legend: leg({ data: isos.map(nameOf) }),
     tooltip: { ...baseOption().tooltip, trigger: "item", formatter: (p) => `${esc(p.seriesName)} · ${esc(labels[p.dataIndex])}: ${formatK(p.value * 1000)} PPP<br>${formatIqr(p.data.lo, p.data.hi)} · n=${formatN(p.data.n)}` },
     xAxis: cat(labels, { boundaryGap: false, axisLabel: { color: T.mut, fontSize: 11, interval: 0, width: 90, overflow: "break" } }),

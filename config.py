@@ -5,6 +5,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Self
 
+from domain.errors import ValidationError
+
 PROJECT_ROOT = Path(__file__).resolve().parent
 DATA_DIR = PROJECT_ROOT / "data"
 RAW_DATA_DIR = DATA_DIR / "raw"
@@ -36,6 +38,13 @@ RAW_NA_TOKENS: tuple[str, ...] = (
     "–",
     "#N/A",
 )
+
+
+def validate_port(port: int) -> int:
+    """Return `port` unchanged when it is a usable TCP port, otherwise raise ValidationError."""
+    if not 1 <= port <= 65535:
+        raise ValidationError(f"Port must be between 1 and 65535 (received {port}).")
+    return port
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,19 +80,11 @@ class AppConfig:
         raw_port = os.environ.get("GRADATLAS_PORT", "").strip()
         if raw_port:
             try:
-                port = int(raw_port)
+                port = validate_port(int(raw_port))
             except ValueError as exc:
-                from domain.errors import ValidationError
-
                 raise ValidationError(
                     f"Invalid GRADATLAS_PORT={raw_port!r}; expected an integer between 1 and 65535."
                 ) from exc
-            if not (1 <= port <= 65535):
-                from domain.errors import ValidationError
-
-                raise ValidationError(
-                    f"GRADATLAS_PORT must be between 1 and 65535 (received {port})."
-                )
         else:
             port = config.port
         return replace(config, host=host, port=port)

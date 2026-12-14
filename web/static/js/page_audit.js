@@ -88,9 +88,9 @@ function drawReasons() {
 function drawIntegrity(latest) {
   const review = Object.entries(dash.review_reasons || {}).slice(0, 2).map(([k, v]) => `${formatN(v)} ${pretty(k)}`).join(" · ");
   const cards = [
-    ["Salaries recovered by FX conversion", formatN(latest.recovered_fx_salaries), "broken currency values fixed"],
-    ["Salaries kept as reported", formatN(latest.measured_salaries - latest.recovered_fx_salaries), "already in a known currency"],
-    ["Flagged as outliers", formatN(latest.review_flagged_rows), review || "kept out of salary charts"],
+    ["Salaries recovered by FX conversion", formatN(latest.recovered_fx_salaries), "missing USD values rebuilt from local pay"],
+    ["Salaries with a survey USD value", formatN(latest.measured_salaries - latest.recovered_fx_salaries), "re-checked against World Bank FX"],
+    ["Flagged for review", formatN(latest.review_flagged_rows), review || "kept out of salary charts"],
     ["Rows with a usable salary", formatN(latest.measured_salaries), `${formatPct(latest.salary_coverage_pct)} of kept rows`],
     ["Clean rows kept", formatN(latest.kept_rows), `of ${formatN(latest.raw_rows)} raw rows`],
   ];
