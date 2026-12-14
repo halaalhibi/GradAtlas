@@ -20,6 +20,7 @@ data/processed/
 
 # Local study & scratch notes
 tech.md
+pyproject.toml
 
 # IDE & OS
 .idea/
