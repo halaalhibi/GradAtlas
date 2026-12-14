@@ -6,7 +6,7 @@ from dataclasses import asdict, is_dataclass
 from pathlib import Path
 
 from config import AppConfig
-from domain.errors import GradAtlasError
+from domain.errors import GradAtlasError, ValidationError
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -55,12 +55,12 @@ def main(argv: list[str] | None = None) -> int:
     """Dispatch CLI subcommands to domain services and return POSIX exit status."""
     args = build_parser().parse_args(argv)
 
-    if args.data_dir:
-        config = AppConfig.for_data_dir(Path(args.data_dir))
-    else:
-        config = AppConfig.from_env()
-
     try:
+        if args.data_dir:
+            config = AppConfig.for_data_dir(Path(args.data_dir))
+        else:
+            config = AppConfig.from_env()
+
         if args.command == "fetch":
             from pipeline.fetcher import fetch_all_datasets
 
@@ -83,7 +83,9 @@ def main(argv: list[str] | None = None) -> int:
             from web.app import create_app
 
             host = args.host or config.host
-            port = args.port or config.port
+            port = args.port if args.port is not None else config.port
+            if not (1 <= port <= 65535):
+                raise ValidationError(f"Port must be between 1 and 65535 (received {port}).")
             uvicorn.run(create_app(config), host=host, port=port)
 
         elif args.command == "audit":
@@ -128,7 +130,10 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print(json.dumps(ranking.rank_countries(query, weights), indent=2, default=to_json))
 
-    except GradAtlasError as e:
+    except KeyboardInterrupt:
+        print("\nInterrupted.")
+        return 130
+    except (GradAtlasError, OSError) as e:
         print("Error:", e)
         return 1
 

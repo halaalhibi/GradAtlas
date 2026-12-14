@@ -74,6 +74,74 @@ pytest
 
 ---
 
+## Repository Structure
+
+Every tracked folder and script in the repository serves a distinct layer:
+
+```text
+GradAtlas/
+├── cli.py                               # Argument-parsed CLI (fetch, ingest, serve, audit, rank)
+├── config.py                            # Runtime AppConfig, paths, thresholds, and dataset manifests
+├── CLEANING_REPORT.md                   # Step-by-step data-cleaning report and per-year audit ledger
+├── README.md                            # Project overview, setup instructions, and repository map
+├── domain/                              # Core data models, error types, and abstract interfaces
+│   ├── __init__.py                      # Package initializer
+│   ├── errors.py                        # Structured GradAtlasError hierarchy (404/422/502/503/500)
+│   ├── models.py                        # Validated ProfileQuery, RankingWeights, and analytical DTOs
+│   └── contracts.py                     # ABCs: CleaningStep, MetadataRepository, AnalyticsStore
+├── pipeline/                            # Auditable ETL ingestion & vectorized Pandas cleaning
+│   ├── __init__.py                      # Package initializer
+│   ├── fetcher.py                       # Concurrent atomic downloader with SHA-256 manifest logging
+│   ├── loaders.py                       # Boundary CSV loader (UTF-8 BOM, string IDs, explicit NA)
+│   ├── reference.py                     # World Bank PPP/FX parsers, World Happiness loader, ISO-3 map
+│   ├── steps.py                         # 6 polymorphic vectorized CleaningStep implementations
+│   └── runner.py                        # ETL orchestrator enforcing row conservation and PK uniqueness
+├── storage/                             # Dual persistence engines (DuckDB SQL + Parquet/Polars)
+│   ├── __init__.py                      # Package initializer
+│   ├── duckdb_repo.py                   # Transactional DuckDB ledger + clean_responses SQL table
+│   └── parquet_store.py                 # Zstd Parquet writer & Polars lazy predicate/column pushdown
+├── services/                            # Vectorized Pandas/NumPy business logic & governance
+│   ├── __init__.py                      # Package initializer
+│   ├── ranking_service.py               # 0-100 country ranking, Country Dossier, Compare & CSV export
+│   ├── analytics_service.py             # 2019-2026 trends, role/language/density/degree/arbitrage lab
+│   └── audit_service.py                 # System readiness, ingestion orchestration & quarantine search
+├── web/                                 # FastAPI backend, Jinja2 templates, and ECharts frontend
+│   ├── __init__.py                      # Package initializer
+│   ├── app.py                           # FastAPI app factory, static mounting, global error handlers
+│   ├── dependencies.py                  # ServiceContainer DI wiring & URL query-parameter parsers
+│   ├── routes_api.py                    # 15 typed /api/v1/* JSON & CSV endpoints
+│   ├── routes_pages.py                  # HTML view routes (/, /compare, /trends, /analytics, /audit)
+│   ├── templates/                       # Server-rendered HTML shells
+│   │   ├── base.html                    # Shared layout, nav, career profile bar & dossier drawer
+│   │   ├── bootstrap.html               # First-run setup screen when processed data is absent
+│   │   ├── ranker.html                  # Personal Country Ranker & World Map view
+│   │   ├── compare.html                 # 2-4 Country Head-to-Head Showdown view
+│   │   ├── trends.html                  # 2019-2026 Historical Market Trajectory view
+│   │   ├── analytics.html               # Job Role, Tech Stack, Degree & Remote Arbitrage Lab view
+│   │   └── audit.html                   # 4-stage pipeline explorer, waterfall & quarantine inspector
+│   └── static/                          # Offline-ready stylesheets, ES6 modules, and vendored libs
+│       ├── css/app.css                  # Adaptive dark/light editorial design system
+│       ├── js/state.js                  # URL state sync, theme switcher, API client & filter shell
+│       ├── js/charts.js                 # Shared Apache ECharts registry, theme palette & formatters
+│       ├── js/dossier.js                # Slide-over Country Career Dossier drawer controller
+│       ├── js/page_ranker.js            # Country Ranker, bar race, world map & table controller
+│       ├── js/page_compare.js           # Head-to-head comparison & sensitivity bounds controller
+│       ├── js/page_trends.js            # Gap-aware 2019-2026 trajectory & YoY table controller
+│       ├── js/page_analytics.js         # Analytics Lab 5-chart interactive controller
+│       ├── js/page_audit.js             # Reconciliation waterfall & quarantine inspector controller
+│       └── vendor/                      # Offline-vendored visualization libraries
+│           ├── echarts.min.js           # Apache ECharts runtime
+│           └── world.js                 # World choropleth GeoJSON map definition
+└── tests/                               # Automated pytest verification suite
+    ├── conftest.py                      # Shared offline test fixtures and API test client
+    ├── test_domain_models.py            # Query, weight, and error model unit tests
+    ├── test_pipeline_invariants.py      # Cleaning step and reconciliation invariant tests
+    ├── test_storage_and_services.py     # DuckDB/Parquet parity and service aggregation tests
+    └── test_web_and_cli.py              # FastAPI route, error handler, and CLI smoke tests
+```
+
+---
+
 ## Data Sources
 
 - **Stack Overflow Annual Developer Survey (`2019–2026`):** Official public survey archives (`544,766` raw responses).
