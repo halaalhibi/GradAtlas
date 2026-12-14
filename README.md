@@ -32,7 +32,7 @@ See [CLEANING_REPORT.md](CLEANING_REPORT.md) for the complete step-by-step data-
 ```bash
 python3.13 -m venv .venv
 source .venv/bin/activate
-pip install duckdb fastapi httpx jinja2 numpy openpyxl pandas polars pyarrow "uvicorn[standard]" pytest
+pip install -r requirements.txt
 ```
 
 ### 2. Fetch Raw Datasets & Run Auditable Ingestion
@@ -82,6 +82,7 @@ Every tracked folder and script in the repository serves a distinct layer:
 GradAtlas/
 ├── cli.py                               # Argument-parsed CLI (fetch, ingest, serve, audit, rank)
 ├── config.py                            # Runtime AppConfig, paths, thresholds, and dataset manifests
+├── requirements.txt                     # Python package dependencies for pip install -r requirements.txt
 ├── CLEANING_REPORT.md                   # Step-by-step data-cleaning report and per-year audit ledger
 ├── README.md                            # Project overview, setup instructions, and repository map
 ├── domain/                              # Core data models, error types, and abstract interfaces
