@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
 
 from domain.models import ProfileQuery, RankingWeights
+from services.audit_service import MAX_QUARANTINE_OFFSET
 from web.dependencies import (
     ServiceContainer,
     get_container,
@@ -155,7 +156,7 @@ def get_quarantine_rows(
     reason: str | None = Query(default=None),
     survey_year: int | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=MAX_QUARANTINE_OFFSET),
     container: ServiceContainer = Depends(get_container),
 ) -> dict[str, object]:
     """Return paginated quarantined raw survey records from DuckDB."""

@@ -92,7 +92,7 @@ function drawRoles() {
   const r = results.roles;
   if (!r) return failed("c-roles");
   const roles = (r.roles || []).filter((x) => x.entry_level_share_pct != null && x.salary);
-  if (!roles.length) return setEmpty("c-roles", true, "No job roles match these filters");
+  if (!roles.length) return setEmpty("c-roles", true, (r.roles || []).length ? "No new grads answered in this selection" : "No job roles match these filters");
   const mode = getState().pay_mode;
   const points = roles.map((x) => {
     const s = salaryOf(x.salary, mode);
@@ -118,7 +118,7 @@ function drawLangs() {
   const mode = getState().pay_mode;
   const pts = (r.languages || []).map((l) => ({ name: l.language || l.name, value: [l.entry_level_n, toK(mode === "nominal" ? l.median_usd : l.median_ppp_usd)] }))
     .filter((p) => p.value[0] > 0 && p.value[1] != null);
-  if (!pts.length) return setEmpty("c-langs", true, "No languages match these filters");
+  if (!pts.length) return setEmpty("c-langs", true, "No languages used by new grads match these filters");
   const median = (a) => {
     const s = [...a].sort((x, y) => x - y);
     return s[Math.floor(s.length / 2)];

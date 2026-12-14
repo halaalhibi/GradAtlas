@@ -1,8 +1,9 @@
 """End-to-end tests for FastAPI HTML views, API endpoints, errors, and CLI."""
 
 from fastapi.testclient import TestClient
+import pytest
 
-from config import AppConfig
+from config import AppConfig, MACRO_ASSETS, STACKOVERFLOW_ASSETS
 from web.app import create_app
 import cli
 
@@ -72,6 +73,7 @@ def test_adversarial_http_and_cli_inputs_never_return_500_or_traceback(api_clien
         "/api/v1/rankings?pay_weight=NaN",
         "/api/v1/rankings?pay_weight=Infinity",
         "/api/v1/compare?country=USA",
+        "/api/v1/audit/quarantine?offset=99999999999999999999999",
     ]:
         resp = api_client.get(url)
         assert resp.status_code == 422
@@ -82,9 +84,36 @@ def test_adversarial_http_and_cli_inputs_never_return_500_or_traceback(api_clien
     assert "traceback" not in sqli.text.lower()
 
     assert cli.main(["--data-dir", "/dev/null/impossible", "fetch"]) == 1
-    out1 = capsys.readouterr().out
+    out1 = capsys.readouterr().err
     assert "Error:" in out1 and "Traceback" not in out1
 
     assert cli.main(["serve", "--port", "-5"]) == 1
-    out2 = capsys.readouterr().out
+    out2 = capsys.readouterr().err
     assert "Error:" in out2 and "Traceback" not in out2
+
+
+def test_corrupt_processed_files_give_clean_errors(tmp_path, capsys) -> None:
+    config = AppConfig.for_data_dir(tmp_path)
+    config.processed_data_dir.mkdir(parents=True)
+    config.duckdb_path.write_text("not a database")
+    config.parquet_responses_path.write_text("not a parquet file")
+
+    for command in ["audit", "rank"]:
+        assert cli.main(["--data-dir", str(tmp_path), command]) == 1
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert captured.err.startswith("Error:")
+
+    client = TestClient(create_app(config), raise_server_exceptions=False)
+    response = client.get("/api/v1/rankings")
+    assert response.json()["error"]["code"] == "storage_error"
+
+
+@pytest.mark.parametrize("key", ["wb_ppp", "wb_fx", "whr", "so_2024"])
+def test_corrupt_raw_files_give_clean_errors(sample_raw_workspace, capsys, key) -> None:
+    asset = MACRO_ASSETS.get(key) or STACKOVERFLOW_ASSETS[2024]
+    (sample_raw_workspace / "raw" / asset.filename).write_bytes(b"\xff\xfejunk")
+
+    assert cli.main(["--data-dir", str(sample_raw_workspace), "ingest"]) == 1
+    error = capsys.readouterr().err
+    assert error.startswith("Error:") and "corrupt" in error

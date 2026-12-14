@@ -4,6 +4,7 @@ import duckdb
 import pandas as pd
 
 from domain.models import ProfileQuery, RankingWeights
+from services.analytics_service import AnalyticsService
 from storage.parquet_store import ParquetAnalyticsStore
 
 
@@ -104,3 +105,28 @@ def test_parquet_store_token_boundary_avoids_false_substring_match(tmp_path) -> 
         ("response_id", "languages_clean"),
     )
     assert c_rows["response_id"].tolist() == ["3"]
+
+
+def test_entry_level_metrics_are_missing_when_slice_has_no_juniors(tmp_path) -> None:
+    store = ParquetAnalyticsStore(tmp_path / "seniors.parquet")
+    store.write_clean_responses(
+        pd.DataFrame(
+            {
+                "survey_year": [2024, 2024],
+                "country_iso": ["BWA", "BWA"],
+                "exp_band": ["6-10", "10+"],
+                "work_mode": ["remote", "hybrid"],
+                "roles_clean": ["Backend Developer", "Data Engineer"],
+                "languages_clean": ["Python", "SQL"],
+                "salary_usd_annual": [20_000.0, 30_000.0],
+                "salary_ppp_usd": [40_000.0, 60_000.0],
+            }
+        )
+    )
+    analytics = AnalyticsService(store)
+    query = ProfileQuery(min_n=1)
+
+    roles = analytics.get_role_decision_matrix(query, "BWA")
+    assert len(roles) == 2
+    assert all(role.entry_level_share_pct is None for role in roles)
+    assert analytics.get_language_quadrant(query, "BWA") == []

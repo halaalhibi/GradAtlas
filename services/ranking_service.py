@@ -298,7 +298,8 @@ def compute_role_breakdown(
             entry_mask = has_roles & (pool["exp_band"] == "0-2")
         else:
             entry_mask = pd.Series(False, index=pool.index)
-        denom_series = pool_roles.loc[entry_mask] if bool(entry_mask.any()) else pool_roles.loc[has_roles]
+        # With no 0-2 yr respondents the share is unknown (None), not the all-experience share.
+        denom_series = pool_roles.loc[entry_mask]
         denom_n = int(len(denom_series))
         if denom_n > 0:
             entry_pairs = _explode_semicolon_pairs(denom_series, "role")

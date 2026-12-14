@@ -27,6 +27,13 @@ class BoundaryLoader:
             raise DatasetNotReadyError(f"No Stack Overflow survey configured for year {survey_year}")
         return self.raw_dir / asset.filename
 
+    @staticmethod
+    def _corrupt_survey_error(survey_year: int, path: Path, reason: object) -> PipelineIntegrityError:
+        """Build the error for a survey file that exists but cannot be parsed."""
+        return PipelineIntegrityError(
+            f"Survey file for {survey_year} is corrupt ({reason}): {path}. Run `fetch --force` to replace it."
+        )
+
     def load_survey_year(self, survey_year: int) -> pd.DataFrame:
         """Load one survey edition using `utf-8-sig`, string ID dtype, and explicit NA tokens."""
         path = self.survey_path(survey_year)
@@ -37,8 +44,11 @@ class BoundaryLoader:
 
         # Read the header first, so the ID column can be forced to string (keeps leading zeros, no "1.0").
         # (csv module, because pandas silently renames duplicate headers to "Name.1").
-        with path.open("r", encoding="utf-8-sig", newline="") as handle:
-            raw_header = next(csv.reader(handle), [])
+        try:
+            with path.open("r", encoding="utf-8-sig", newline="") as handle:
+                raw_header = next(csv.reader(handle), [])
+        except (csv.Error, UnicodeDecodeError) as exc:
+            raise self._corrupt_survey_error(survey_year, path, exc) from exc
         columns = [name.strip() for name in raw_header]
         duplicated = sorted({c for c in columns if columns.count(c) > 1})
         if duplicated:
@@ -47,14 +57,19 @@ class BoundaryLoader:
         id_column = next((c for c in ID_COLUMN_CANDIDATES if c in columns), None)
         dtypes = {name: "string" for name in raw_header if name.strip() == id_column}
 
-        frame = pd.read_csv(
-            path,
-            encoding="utf-8-sig",   # removes the invisible BOM at the start of the file
-            dtype=dtypes,
-            na_values=[*RAW_NA_TOKENS, "NaN", "nan", "<NA>"],
-            keep_default_na=False,   # only our explicit tokens count as missing
-            low_memory=False,
-        )
+        try:
+            frame = pd.read_csv(
+                path,
+                encoding="utf-8-sig",   # removes the invisible BOM at the start of the file
+                dtype=dtypes,
+                na_values=[*RAW_NA_TOKENS, "NaN", "nan", "<NA>"],
+                keep_default_na=False,   # only our explicit tokens count as missing
+                low_memory=False,
+            )
+        except (pd.errors.ParserError, pd.errors.EmptyDataError, UnicodeDecodeError) as exc:
+            raise self._corrupt_survey_error(survey_year, path, exc) from exc
+        if frame.empty:
+            raise self._corrupt_survey_error(survey_year, path, "no data rows")
         frame.columns = columns
         if id_column is None:
             # Not an error here: IdentityValidator quarantines rows without an ID later.

@@ -11,8 +11,8 @@ GradAtlas integrates **11 official public files** totaling **1,062.9 MB** of raw
 | **World Happiness Report (Figure 2.1)** | `whr_2026_figure_2_1.xlsx` | `2011–2025` panel | `2,116` country-year life-evaluation rows |
 
 After executing the vectorized Pandas ETL pipeline, the `1,062.9 MB` raw corpus is distilled into:
-- **`data/processed/clean_responses.parquet` (`9.45 MB`, Zstd compressed)** — `511,309` reconciled responses across `21` canonical columns (`112×` storage reduction).
-- **`data/processed/gradatlas.duckdb` (`3.51 MB`)** — transactional relational ledger storing `audit_runs`, `33,457` searchable `quarantine_rows` with original JSON payloads, and the normalized `country_indicators` macro panel.
+- **`data/processed/clean_responses.parquet` (`9.45 MB`, Zstd compressed)** — `511,309` reconciled responses across `22` canonical columns (`112×` storage reduction).
+- **`data/processed/gradatlas.duckdb` (`~44 MB` after a first ingest; grows as later runs are kept)** — transactional relational database storing all `511,309` `clean_responses`, `audit_runs`, `33,457` searchable `quarantine_rows` with original JSON payloads, and the normalized `country_indicators` macro panel.
 
 ---
 
@@ -24,23 +24,23 @@ $$\text{kept\_rows} + \text{replays\_removed} + \text{quarantined\_rows} = \text
 
 | Survey Year | Raw Rows | Replays Removed | Quarantined Rows | Clean Kept Rows | Review-Flagged | Measured Salaries | Salary Coverage | FX-Recovered | Reconciled |
 | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
-| **2019** | 88,883 | 0 | 268 | 88,615 | 2,242 | 53,546 | 60.43% | 3 | Pass |
-| **2020** | 64,461 | 0 | 420 | 64,041 | 1,042 | 33,720 | 52.65% | 0 | Pass |
+| **2019** | 88,883 | 0 | 268 | 88,615 | 2,244 | 53,544 | 60.42% | 3 | Pass |
+| **2020** | 64,461 | 0 | 420 | 64,041 | 1,043 | 33,719 | 52.65% | 0 | Pass |
 | **2021** | 83,439 | 0 | 54 | 83,385 | 1,128 | 45,934 | 55.09% | 0 | Pass |
-| **2022** | 73,268 | 0 | 1,534 | 71,734 | 1,420 | 36,934 | 51.49% | 83 | Pass |
-| **2023** | 89,184 | 0 | 1,272 | 87,912 | 962 | 47,244 | 53.74% | 7 | Pass |
+| **2022** | 73,268 | 0 | 1,534 | 71,734 | 1,419 | 36,935 | 51.49% | 83 | Pass |
+| **2023** | 89,184 | 0 | 1,272 | 87,912 | 961 | 47,245 | 53.74% | 7 | Pass |
 | **2024** | 65,437 | 0 | 6,550 | 58,887 | 969 | 32,762 | 55.64% | **9,918** | Pass |
 | **2025** | 49,191 | 0 | 13,783 | 35,408 | 1,672 | 23,194 | 65.50% | 26 | Pass |
-| **2026** | 30,903 | 0 | 9,576 | 21,327 | 1,467 | 12,943 | 60.69% | 0 | Pass |
-| **Total** | **544,766** | **0** | **33,457** | **511,309** | **10,902** | **286,277** | **55.99%** | **10,037** | **Pass** |
+| **2026** | 30,903 | 0 | 9,576 | 21,327 | 1,476 | 12,934 | 60.65% | 0 | Pass |
+| **Total** | **544,766** | **0** | **33,457** | **511,309** | **10,912** | **286,267** | **55.99%** | **10,037** | **Pass** |
 
 **Quarantine breakdown (`33,457` rows):**
 - `missing_country`: `33,023` rows
 - `non_geographic_country`: `434` rows (`"Nomadic"`, `"Other Country (Not Listed Above)"`)
 
-**Review-flag breakdown (`10,902` rows — retained in clean dataset with `salary_usd_annual = NaN`):**
-- `salary_below_floor` (`< $1,000/yr` or `<= 0`): `6,743`
-- `salary_above_ceiling` (`> $1,000,000/yr`): `4,112`
+**Review-flag breakdown (`10,912` rows — retained in clean dataset with `salary_usd_annual = NaN`):**
+- `salary_below_floor` (`< $1,000/yr` or `<= 0`): `6,758`
+- `salary_above_ceiling` (`> $1,000,000/yr`): `4,107`
 - `unparseable_experience`: `68`
 - `unknown_currency`: `9`
 
@@ -179,15 +179,12 @@ currency_code = cur_raw.str.extract(r"^([A-Z]{3})\b", expand=False).astype("stri
 ### Fix 9 — Multi-Frequency Compensation Normalization (`2019–2022` vs. `2023–2026`)
 - **Problem:** In `2019–2022`, `CompTotal` could be reported `"Weekly"`, `"Monthly"`, or `"Yearly"` depending on `CompFreq`. From `2023–2026`, Stack Overflow dropped `CompFreq` and asked directly for annual total compensation.
 - **Impact If Uncleaned:** Monthly salaries (`€4,500`) look `12×` too low compared to annual salaries (`€54,000`).
-- **Fix (`pipeline/steps.py`, `CompensationNormalizer`):** Vectorized frequency multiplier mapping (`Weekly → 52.0`, `Monthly → 12.0`, `Yearly → 1.0`, defaulting to `1.0` when `CompFreq` is omitted in annual editions).
+- **Fix (`pipeline/steps.py`, `CompensationNormalizer`):** Vectorized frequency multiplier mapping (`Weekly → 52.0`, `Monthly → 12.0`, `Yearly → 1.0`, defaulting to `1.0` only in the `2023+` annual editions; a missing frequency in `2019–2022` is never guessed).
 
 ```python
-freq_mult = np.select(
-    [freq_norm == "weekly", freq_norm == "monthly", freq_norm == "yearly"],
-    [52.0, 12.0, 1.0],
-    default=1.0,
-)
-annual_local = comp_total * freq_mult
+freq_factor = freq_norm.map({"weekly": 52.0, "monthly": 12.0, "yearly": 1.0})
+annual_default_mask = (df["survey_year"] >= 2023) & freq_factor.isna()
+freq_factor = freq_factor.mask(annual_default_mask, 1.0)
 ```
 
 ---
@@ -195,14 +192,11 @@ annual_local = comp_total * freq_mult
 ### Fix 10 — Recovering `10,037` Missing USD Salaries via World Bank Official FX
 - **Problem:** In Stack Overflow's 2024 export (and smaller pockets of 2019/2022/2023/2025), **`9,918` respondents** reported valid local `CompTotal` + `Currency`, yet Stack Overflow's export left `ConvertedCompYearly` blank (`NaN`).
 - **Impact If Uncleaned:** Dropping or ignoring those rows discards ~30% of 2024 compensation coverage.
-- **Fix (`pipeline/reference.py` + `pipeline/steps.py`):** Build a complete `(currency_code, year) → lcu_per_usd` lookup from World Bank `PA.NUS.FCRF` (including `EMU` for `EUR` and carry-forward into `2026`), compute `annual_local / lcu_per_usd`, and track `recovered_fx_salary = True` (**`10,037` salaries recovered** across the corpus).
+- **Fix (`pipeline/reference.py` + `pipeline/steps.py`):** Build a complete `(currency_code, year) → lcu_per_usd` lookup from World Bank `PA.NUS.FCRF` (including `EMU` for `EUR` and carry-forward into `2026`), compute `(comp_total * freq_factor) / lcu_per_usd`, and track `recovered_fx_salary = True` (**`10,037` salaries recovered** across the corpus).
 
 ```python
-fx_usd = np.where(
-    has_raw_comp & (~raw_non_positive) & lcu_per_usd.notna() & (lcu_per_usd > 0),
-    annual_local / lcu_per_usd,
-    np.nan,
-)
+can_convert_fx = (comp_total > 0.0) & freq_factor.notna() & (lcu_per_usd > 0.0)
+fx_usd = np.where(can_convert_fx, (comp_total * freq_factor) / lcu_per_usd, np.nan)
 ```
 
 ---
@@ -212,7 +206,7 @@ fx_usd = np.where(
 - **Nuance — Why `NaN + review_flag` instead of `0` or dropping the row:**
   - Filling invalid pay with `0` drags down every mean, median, and IQR.
   - Deleting the entire row removes valid answers for **programming languages, job roles, education, and remote work**.
-  - Instead, out-of-bounds compensation (`< $1,000/yr`: `6,743` rows; `> $1,000,000/yr`: `4,112` rows) sets `salary_usd_annual = NaN`, `review_flag = True`, and records `salary_below_floor` / `salary_above_ceiling` while keeping the respondent's non-salary attributes intact.
+  - Instead, out-of-bounds compensation (`< $1,000/yr`: `6,758` rows; `> $1,000,000/yr`: `4,107` rows) sets `salary_usd_annual = NaN`, `review_flag = True`, and records `salary_below_floor` / `salary_above_ceiling` while keeping the respondent's non-salary attributes intact.
 - **Fix (`pipeline/steps.py`, `CompensationNormalizer`):**
 
 ```python
@@ -246,15 +240,28 @@ effective_fx = np.where(is_euro_rebased, macro["emu_fx_rate"], macro["fx_rate"])
 
 ---
 
-### Fix 13 — Hyperinflation & Frozen Official-Peg PPP Anomalies (`LBR`, `ZWE`, `LBN`, `IRN`)
+### Fix 13 — Hyperinflation & Frozen Official Pegs, in Both PPP Ratios and Nominal USD
 - **Problem:** Liberia's World Bank `PA.NUS.PPP` is reported in USD (`~0.45`) while `PA.NUS.FCRF` is in Liberian dollars (`~191`), producing `ratio = 0.002`. Similarly, frozen official currency pegs in Lebanon (`1,507.5` during collapse → `ratio = 5.39`), Iran (`42,000` → `ratio = 2.24`), and Zimbabwe (`ratio = 0.0002`) yield absurd PPP divisors.
-- **Nuance:** Nominal USD salaries remain valid, so only the corrupted `ppp_price_ratio` is nulled outside plausible global price-level bounds `[0.10, 2.00]` (`USA = 1.00`), preventing distorted PPP rankings.
-- **Fix (`pipeline/reference.py`):**
+- **Fix A — PPP ratio:** The corrupted `ppp_price_ratio` is nulled outside plausible global price-level bounds `[0.10, 2.00]` (`USA = 1.00`), preventing distorted PPP rankings (`pipeline/reference.py`):
 
 ```python
 raw_ratio = np.where(valid_ratio, macro["ppp_factor"] / effective_fx, np.nan)
 plausible = (raw_ratio >= PPP_PRICE_RATIO_MIN) & (raw_ratio <= PPP_PRICE_RATIO_MAX)
 macro["ppp_price_ratio"] = np.where(plausible, raw_ratio, np.nan)
+```
+
+- **The same pegs also corrupt nominal USD pay.** Iran's official rate stayed at `42,000` rials in every year, while Stack Overflow's 2026 edition converted at about `1,375,000`. Trusting the official rate reported a 2026 Iranian median of `$52,714`, against `$6,780` after the fix. Cuba was inflated `31×`.
+- **Detection without hardcoding countries:** Stack Overflow converts each currency at a single rate per edition, so the median of `local pay / ConvertedCompYearly` recovers that rate. If it is at least `1.5×` weaker than the official rate (`STALE_PEG_DIVERGENCE_RATIO`), the survey rate is used. The check is one-sided because the opposite gap (Argentina or Türkiye in 2021) is normal depreciation between the survey date and the annual average.
+- **Scope:** `221` rows: `219` in `CUP`, `IRR`, `MMK`, `ETB`, `BOB`, `SYP`, plus `2` `HRK` rows from 2023 whose official series had already switched to EUR. The multiplier is stored per row as `fx_peg_adjustment` (`1.0` = official rate kept).
+- **Nuance — PPP pay must not move:** `salary_usd / ppp_price_ratio` equals `local pay / PPP factor` because the FX rate cancels out. Correcting only the USD side would break that, so `CountryMacroJoiner` undoes the multiplier before dividing. Euro entrants are exempt because Fix 12 already puts their ratio in EUR.
+- **Known limit:** where the survey itself used the official rate (Iran `2019–2025`), no market rate exists in our sources, so those nominal figures are still likely too high.
+- **Fix B — nominal USD (`pipeline/steps.py`, `CompensationNormalizer`):**
+
+```python
+implied_rate = (annual_local / so_usd).where(usable)
+market_rate = implied_rate.groupby([keys["survey_year"], keys["currency_code"]]).transform("median")
+divergence = market_rate / lcu_per_usd
+return divergence.where(divergence >= STALE_PEG_DIVERGENCE_RATIO, 1.0)
 ```
 
 ---

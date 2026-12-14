@@ -337,22 +337,14 @@ class AnalyticsService:
         )
 
         entry_only = entry_source.loc[entry_source["exp_band"] == "0-2"]
-        if not entry_only.empty:
-            entry_pairs = _explode_semicolon_pairs(entry_only["languages_clean"], "language")
-            entry_counts = entry_pairs["language"].value_counts()
-        else:
-            entry_counts = totals
+        entry_pairs = _explode_semicolon_pairs(entry_only["languages_clean"], "language")
+        entry_counts = entry_pairs["language"].value_counts()
 
         summary = pd.DataFrame({"n": totals})
         summary["n_measured"] = usd_agg["count"].reindex(summary.index).fillna(0).astype("int64")
         summary["median_usd"] = usd_agg["median"].reindex(summary.index)
         summary["median_ppp_usd"] = ppp_med.reindex(summary.index)
         summary["entry_level_n"] = entry_counts.reindex(summary.index).fillna(0).astype("int64")
-
-        # Fall back to total n when a tiny slice has no 0-2 respondents for a language.
-        has_any_entry = bool((summary["entry_level_n"] > 0).any())
-        if not has_any_entry:
-            summary["entry_level_n"] = summary["n"]
 
         valid = summary.loc[
             (summary["entry_level_n"] > 0)

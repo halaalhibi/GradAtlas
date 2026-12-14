@@ -1,5 +1,7 @@
 """DuckDB relational repository for ETL audit runs, quarantine inspection, and macroeconomic indicators."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 import json
 from dataclasses import asdict
 from pathlib import Path
@@ -20,11 +22,27 @@ class DuckDBRepository(MetadataRepository):
         self.db_path = Path(db_path)
         self.parquet_path = parquet_path
 
+    @contextmanager
+    def _connect(self) -> Iterator[duckdb.DuckDBPyConnection]:
+        """Open a short-lived connection, translating DuckDB failures into StorageError."""
+        try:
+            con = duckdb.connect(str(self.db_path))
+        except duckdb.Error as exc:
+            raise StorageError(
+                f"Cannot open database {self.db_path}: {exc} "
+                "If the file is corrupt, delete it and run `ingest` again."
+            ) from exc
+        try:
+            yield con
+        except duckdb.Error as exc:
+            raise StorageError(f"Database query failed on {self.db_path}: {exc}") from exc
+        finally:
+            con.close()
+
     def initialize_schema(self) -> None:
         """Create `audit_runs`, `quarantine_rows`, and `country_indicators` tables if absent."""
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        con = duckdb.connect(str(self.db_path))
-        try:
+        with self._connect() as con:
             con.execute("""
                 CREATE TABLE IF NOT EXISTS audit_runs (
                     run_id VARCHAR PRIMARY KEY,
@@ -68,8 +86,6 @@ class DuckDBRepository(MetadataRepository):
                     PRIMARY KEY (country_iso, year)
                 )
             """)
-        finally:
-            con.close()
 
     def save_ingestion_run(
         self,
@@ -116,39 +132,37 @@ class DuckDBRepository(MetadataRepository):
             else None
         )
 
-        con = duckdb.connect(str(self.db_path))
-        try:
-            con.execute("BEGIN TRANSACTION")
-            con.execute("DELETE FROM audit_runs WHERE run_id = ?", [summary.run_id])
-            con.execute(
-                "INSERT INTO audit_runs VALUES (" + ", ".join(["?"] * 17) + ")",
-                list(data.values()),
-            )
-            con.execute("DELETE FROM quarantine_rows WHERE run_id = ?", [summary.run_id])
-            if q_df is not None:
-                con.register("_q_df", q_df)
+        with self._connect() as con:
+            try:
+                con.execute("BEGIN TRANSACTION")
+                con.execute("DELETE FROM audit_runs WHERE run_id = ?", [summary.run_id])
                 con.execute(
-                    "INSERT INTO quarantine_rows "
-                    "SELECT run_id, row_num, survey_year, response_id, reason, raw_payload_json FROM _q_df"
+                    "INSERT INTO audit_runs VALUES (" + ", ".join(["?"] * 17) + ")",
+                    list(data.values()),
                 )
-            con.execute("DELETE FROM country_indicators")
-            if ind_df is not None:
-                con.register("_ind_df", ind_df)
-                con.execute(
-                    "INSERT INTO country_indicators "
-                    "SELECT country_iso, country_name, year, ppp_factor, fx_rate, happiness_score FROM _ind_df"
-                )
-            if self.parquet_path is not None and Path(self.parquet_path).exists():
-                con.execute(
-                    "CREATE OR REPLACE TABLE clean_responses AS SELECT * FROM read_parquet(?)",
-                    [str(self.parquet_path)],
-                )
-            con.execute("COMMIT")
-        except Exception as e:
-            con.execute("ROLLBACK")
-            raise StorageError(f"Could not save ingestion run: {e}") from e
-        finally:
-            con.close()
+                con.execute("DELETE FROM quarantine_rows WHERE run_id = ?", [summary.run_id])
+                if q_df is not None:
+                    con.register("_q_df", q_df)
+                    con.execute(
+                        "INSERT INTO quarantine_rows "
+                        "SELECT run_id, row_num, survey_year, response_id, reason, raw_payload_json FROM _q_df"
+                    )
+                con.execute("DELETE FROM country_indicators")
+                if ind_df is not None:
+                    con.register("_ind_df", ind_df)
+                    con.execute(
+                        "INSERT INTO country_indicators "
+                        "SELECT country_iso, country_name, year, ppp_factor, fx_rate, happiness_score FROM _ind_df"
+                    )
+                if self.parquet_path is not None and Path(self.parquet_path).exists():
+                    con.execute(
+                        "CREATE OR REPLACE TABLE clean_responses AS SELECT * FROM read_parquet(?)",
+                        [str(self.parquet_path)],
+                    )
+                con.execute("COMMIT")
+            except Exception as e:
+                con.execute("ROLLBACK")
+                raise StorageError(f"Could not save ingestion run: {e}") from e
 
     def get_latest_audit_run(self) -> AuditRunSummary | None:
         """Fetch the newest persisted ETL audit summary, or None if no run exists."""
@@ -162,13 +176,10 @@ class DuckDBRepository(MetadataRepository):
         if not self.db_path.exists():
             return []
         self.initialize_schema()
-        con = duckdb.connect(str(self.db_path))
-        try:
+        with self._connect() as con:
             rows = con.execute(
                 "SELECT * FROM audit_runs ORDER BY ran_at DESC LIMIT ?", [limit]
             ).fetchall()
-        finally:
-            con.close()
 
         runs = []
         for row in rows:
@@ -210,16 +221,13 @@ class DuckDBRepository(MetadataRepository):
         if conditions:
             where = "WHERE " + " AND ".join(conditions)
 
-        con = duckdb.connect(str(self.db_path))
-        try:
+        with self._connect() as con:
             total = con.execute("SELECT COUNT(*) FROM quarantine_rows " + where, params).fetchone()[0]
             rows = con.execute(
                 "SELECT run_id, survey_year, response_id, reason, raw_payload_json "
                 "FROM quarantine_rows " + where + " ORDER BY run_id, row_num LIMIT ? OFFSET ?",
                 params + [limit, offset],
             ).fetchall()
-        finally:
-            con.close()
 
         records = [QuarantineRecord(*row) for row in rows]
         return records, total
@@ -240,13 +248,10 @@ class DuckDBRepository(MetadataRepository):
             params.append(country_iso.upper())
         sql += " ORDER BY country_iso, year"
 
-        con = duckdb.connect(str(self.db_path))
-        try:
+        with self._connect() as con:
             cursor = con.execute(sql, params)
             names = [c[0] for c in cursor.description]
             rows = cursor.fetchall()
-        finally:
-            con.close()
 
         return [dict(zip(names, row)) for row in rows]
 
@@ -254,26 +259,17 @@ class DuckDBRepository(MetadataRepository):
         """Verify via DuckDB `read_parquet` and `clean_responses` that both stores equal `expected_rows`."""
         if self.parquet_path is None or not Path(self.parquet_path).exists():
             return False
-        con = duckdb.connect()
-        try:
+        with self._connect() as con:
             parquet_count = int(
                 con.execute(
                     "SELECT COUNT(*) FROM read_parquet(?)",
                     [str(self.parquet_path)],
                 ).fetchone()[0]
             )
-        finally:
-            con.close()
-        if parquet_count != expected_rows:
-            return False
-
-        if self.db_path.exists():
-            db_con = duckdb.connect(str(self.db_path))
-            try:
-                tables = {row[0] for row in db_con.execute("SHOW TABLES").fetchall()}
-                if "clean_responses" in tables:
-                    db_count = int(db_con.execute("SELECT COUNT(*) FROM clean_responses").fetchone()[0])
-                    return db_count == expected_rows
-            finally:
-                db_con.close()
-        return True
+            if parquet_count != expected_rows:
+                return False
+            tables = {row[0] for row in con.execute("SHOW TABLES").fetchall()}
+            if "clean_responses" not in tables:
+                return False
+            db_count = int(con.execute("SELECT COUNT(*) FROM clean_responses").fetchone()[0])
+            return db_count == expected_rows

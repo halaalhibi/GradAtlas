@@ -83,6 +83,8 @@ GradAtlas/
 ├── cli.py                               # Argument-parsed CLI (fetch, ingest, serve, audit, rank)
 ├── config.py                            # Runtime AppConfig, paths, thresholds, and dataset manifests
 ├── requirements.txt                     # Python package dependencies for pip install -r requirements.txt
+├── pytest.ini                           # Pytest import path and test folder, so `pytest` works on a fresh clone
+├── .gitignore                           # Excludes virtualenvs, caches, local notes, and downloaded/generated data
 ├── CLEANING_REPORT.md                   # Step-by-step data-cleaning report and per-year audit ledger
 ├── README.md                            # Project overview, setup instructions, and repository map
 ├── domain/                              # Core data models, error types, and abstract interfaces

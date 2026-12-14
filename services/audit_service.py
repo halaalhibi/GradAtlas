@@ -15,6 +15,7 @@ if TYPE_CHECKING:  # only for type hints, so this module does not need duckdb/po
     from storage.parquet_store import ParquetAnalyticsStore
 
 MAX_QUARANTINE_PAGE_SIZE = 200
+MAX_QUARANTINE_OFFSET = 10_000_000
 HISTORY_LIMIT = 10
 
 
@@ -275,8 +276,8 @@ class AuditService:
         """Return paginated quarantine records matching optional filters."""
         if not 1 <= limit <= MAX_QUARANTINE_PAGE_SIZE:
             raise ValidationError(f"limit must be between 1 and {MAX_QUARANTINE_PAGE_SIZE}")
-        if offset < 0:
-            raise ValidationError("offset must be >= 0")
+        if not 0 <= offset <= MAX_QUARANTINE_OFFSET:
+            raise ValidationError(f"offset must be between 0 and {MAX_QUARANTINE_OFFSET}")
         if survey_year is not None and survey_year not in STACKOVERFLOW_ASSETS:
             raise ValidationError(f"Unknown survey year: {survey_year}")
 

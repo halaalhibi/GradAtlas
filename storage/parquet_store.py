@@ -35,6 +35,16 @@ def _semicolon_token_filter(
     return pl.any_horizontal(checks)
 
 
+def _collect(lazy_frame: pl.LazyFrame) -> pl.DataFrame:
+    """Execute a lazy query, translating Polars failures (e.g. a corrupt file) into StorageError."""
+    try:
+        return lazy_frame.collect()
+    except pl.exceptions.PolarsError as exc:
+        raise StorageError(
+            f"Cannot read the cleaned Parquet dataset: {exc}. Run `ingest` again to rebuild it."
+        ) from exc
+
+
 class ParquetAnalyticsStore(AnalyticsStore):
     """High-speed columnar store supporting Polars lazy predicate and column pushdown across 500k+ records."""
 
@@ -78,7 +88,7 @@ class ParquetAnalyticsStore(AnalyticsStore):
 
     def row_count(self) -> int:
         """Return persisted row count via lazy Parquet metadata scan."""
-        return int(self.scan().select(pl.len()).collect().item())
+        return int(_collect(self.scan().select(pl.len())).item())
 
     @staticmethod
     def _build_filter_expr(
@@ -146,7 +156,7 @@ class ParquetAnalyticsStore(AnalyticsStore):
             include_roles=include_roles,
             include_languages=include_languages,
         )
-        return self.scan().filter(predicate).select(selected_cols).collect().to_pandas()
+        return _collect(self.scan().filter(predicate).select(selected_cols)).to_pandas()
 
     def get_filter_catalog(self) -> dict[str, list[object]]:
         """Return sorted available job roles, languages, countries, and survey years for UI controls."""
@@ -156,7 +166,7 @@ class ParquetAnalyticsStore(AnalyticsStore):
         if self._catalog_cache is not None and self._catalog_cache[0] == cache_key:
             return self._catalog_cache[1]
 
-        raw_roles = (
+        raw_roles = _collect(
             lf.select(
                 pl.col("roles_clean")
                 .drop_nulls()
@@ -167,35 +177,32 @@ class ParquetAnalyticsStore(AnalyticsStore):
             )
             .filter(pl.col("role") != "")
             .unique()
-            .collect()["role"]
-            .to_list()
-        )
+        )["role"].to_list()
         present_role_set = set(raw_roles)
         canonical_order = [r for r in CANONICAL_JOB_ROLES if r in present_role_set]
         extra_roles = sorted(present_role_set - set(CANONICAL_JOB_ROLES))
         roles = canonical_order + extra_roles
 
         languages = sorted(
-            lf.select(
-                pl.col("languages_clean")
-                .drop_nulls()
-                .str.split(";")
-                .explode()
-                .str.strip_chars()
-                .alias("lang")
-            )
-            .filter(pl.col("lang") != "")
-            .unique()
-            .collect()["lang"]
-            .to_list()
+            _collect(
+                lf.select(
+                    pl.col("languages_clean")
+                    .drop_nulls()
+                    .str.split(";")
+                    .explode()
+                    .str.strip_chars()
+                    .alias("lang")
+                )
+                .filter(pl.col("lang") != "")
+                .unique()
+            )["lang"].to_list()
         )
 
-        countries_df = (
+        countries_df = _collect(
             lf.select(["country_iso", "country_name"])
             .filter(pl.col("country_iso").is_not_null() & pl.col("country_name").is_not_null())
             .unique()
             .sort(["country_name", "country_iso"])
-            .collect()
         )
         countries: list[object] = [
             {"country_iso": str(iso), "country_name": str(name)}
@@ -204,7 +211,7 @@ class ParquetAnalyticsStore(AnalyticsStore):
 
         years = sorted(
             int(y)
-            for y in lf.select(pl.col("survey_year").drop_nulls().unique()).collect()[
+            for y in _collect(lf.select(pl.col("survey_year").drop_nulls().unique()))[
                 "survey_year"
             ].to_list()
         )

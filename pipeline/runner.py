@@ -44,6 +44,7 @@ CANONICAL_OUTPUT_COLUMNS: tuple[str, ...] = (
     "review_flag",
     "review_reason",
     "recovered_fx_salary",
+    "fx_peg_adjustment",
 )
 
 

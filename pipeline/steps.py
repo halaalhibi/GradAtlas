@@ -9,6 +9,7 @@ from config import (
     MAX_MACRO_CARRY_FORWARD_YEARS,
     SALARY_CEILING_USD,
     SALARY_FLOOR_USD,
+    STALE_PEG_DIVERGENCE_RATIO,
     SURVEY_YEARS,
 )
 from domain.contracts import CleaningStep, PipelineContext
@@ -16,6 +17,8 @@ from domain.errors import PipelineIntegrityError
 from domain.models import QuarantineRecord
 from pipeline.reference import (
     COUNTRY_ALIAS_TO_ISO3,
+    CURRENCY_TO_WB_CODE,
+    EURO_ADOPTION_YEAR,
     ISO3_TO_CANONICAL_NAME,
     NON_GEOGRAPHIC_COUNTRIES,
 )
@@ -590,6 +593,23 @@ class ProfileNormalizer(CleaningStep):
         return context
 
 
+def _stale_peg_adjustment(
+    keys: pd.DataFrame,
+    annual_local: pd.Series,
+    so_usd: pd.Series,
+    lcu_per_usd: pd.Series,
+) -> pd.Series:
+    """Return per-row market/official FX multiplier (1.0 unless the official rate is a stale peg)."""
+    # Stack Overflow converts each currency at one rate per edition, so the median implied rate recovers it.
+    # Out-of-bounds USD values are excluded because the survey top-codes them.
+    usable = so_usd.between(SALARY_FLOOR_USD, SALARY_CEILING_USD, inclusive="left") & (annual_local > 0.0)
+    implied_rate = (annual_local / so_usd).where(usable)
+    market_rate = implied_rate.groupby([keys["survey_year"], keys["currency_code"]]).transform("median")
+    divergence = market_rate / lcu_per_usd
+    # One-sided: an official rate weaker than the survey rate is ordinary within-year depreciation.
+    return divergence.where(divergence >= STALE_PEG_DIVERGENCE_RATIO, 1.0).astype("float64")
+
+
 class CompensationNormalizer(CleaningStep):
     """Normalizes raw multi-currency and multi-frequency compensation into annual USD without zero-filling."""
 
@@ -605,6 +625,7 @@ class CompensationNormalizer(CleaningStep):
             df["currency_code"] = pd.Series(dtype="string")
             df["salary_usd_annual"] = pd.Series(dtype="float64")
             df["recovered_fx_salary"] = pd.Series(dtype="bool")
+            df["fx_peg_adjustment"] = pd.Series(dtype="float64")
             context.frame = df
             return context
 
@@ -646,6 +667,12 @@ class CompensationNormalizer(CleaningStep):
             )
         else:
             lcu_per_usd = pd.Series(np.nan, index=original_index, dtype="float64")
+
+        fx_peg_adjustment = _stale_peg_adjustment(
+            df[["survey_year", "currency_code"]], comp_total * freq_factor, so_usd, lcu_per_usd
+        )
+        df["fx_peg_adjustment"] = fx_peg_adjustment
+        lcu_per_usd = lcu_per_usd * fx_peg_adjustment
 
         has_raw_comp = comp_total.notna()
         raw_non_positive = has_raw_comp & (comp_total <= 0.0)
@@ -835,9 +862,18 @@ class CountryMacroJoiner(CleaningStep):
             & merged["ppp_price_ratio"].notna()
             & (merged["ppp_price_ratio"] > 0)
         )
+        # ppp_price_ratio is built on the official FX rate, so home-currency pay moved off a stale peg
+        # is put back on that basis first; the FX rate then cancels out to local pay / PPP factor.
+        # Euro entrants are exempt: their ratio is already EUR-based, so legacy-currency pay needs no undo.
+        official_basis = pd.Series(1.0, index=merged.index, dtype="float64")
+        if {"currency_code", "fx_peg_adjustment"}.issubset(merged.columns):
+            paid_in_home_currency = (
+                merged["currency_code"].map(CURRENCY_TO_WB_CODE) == merged["country_iso"]
+            ).fillna(False).astype(bool) & ~merged["country_iso"].isin(list(EURO_ADOPTION_YEAR))
+            official_basis = merged["fx_peg_adjustment"].where(paid_in_home_currency, 1.0)
         merged["salary_ppp_usd"] = np.where(
             valid_ppp,
-            merged["salary_usd_annual"] / merged["ppp_price_ratio"],
+            merged["salary_usd_annual"] * official_basis / merged["ppp_price_ratio"],
             np.nan,
         )
         merged = merged.drop(columns=["year", "_macro_merge"], errors="ignore")

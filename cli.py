@@ -2,6 +2,8 @@
 
 import argparse
 import json
+import os
+import sys
 from dataclasses import asdict, is_dataclass
 from pathlib import Path
 
@@ -131,10 +133,17 @@ def main(argv: list[str] | None = None) -> int:
                 print(json.dumps(ranking.rank_countries(query, weights), indent=2, default=to_json))
 
     except KeyboardInterrupt:
-        print("\nInterrupted.")
+        print("\nInterrupted.", file=sys.stderr)
         return 130
+    except BrokenPipeError:
+        # The reader closed early (e.g. `rank | head`); stop Python from flushing into it at exit.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return 1
     except (GradAtlasError, OSError) as e:
-        print("Error:", e)
+        print("Error:", e, file=sys.stderr)
+        return 1
+    except Exception as e:
+        print(f"Unexpected error ({type(e).__name__}):", e, file=sys.stderr)
         return 1
 
     return 0

@@ -383,31 +383,36 @@ def _read_world_bank_raw_csv(zip_path: Path) -> tuple[pd.DataFrame, set[str] | N
     if not zip_path.exists() or zip_path.stat().st_size == 0:
         raise DatasetNotReadyError(f"World Bank archive missing or empty: {zip_path}")
 
-    with zipfile.ZipFile(zip_path) as archive:
-        names = archive.namelist()
-        api_candidates = [n for n in names if n.startswith("API_") and n.endswith(".csv")]
-        if not api_candidates:
-            api_candidates = [
-                n for n in names if n.endswith(".csv") and not n.startswith("Metadata_")
+    try:
+        with zipfile.ZipFile(zip_path) as archive:
+            names = archive.namelist()
+            api_candidates = [n for n in names if n.startswith("API_") and n.endswith(".csv")]
+            if not api_candidates:
+                api_candidates = [
+                    n for n in names if n.endswith(".csv") and not n.startswith("Metadata_")
+                ]
+            if not api_candidates:
+                raise PipelineIntegrityError(f"No World Bank indicator CSV found inside {zip_path.name}")
+
+            raw_df = pd.read_csv(io.BytesIO(archive.read(api_candidates[0])), skiprows=4)
+
+            meta_candidates = [
+                n for n in names if n.startswith("Metadata_Country_") and n.endswith(".csv")
             ]
-        if not api_candidates:
-            raise PipelineIntegrityError(f"No World Bank indicator CSV found inside {zip_path.name}")
-
-        raw_df = pd.read_csv(io.BytesIO(archive.read(api_candidates[0])), skiprows=4)
-
-        meta_candidates = [
-            n for n in names if n.startswith("Metadata_Country_") and n.endswith(".csv")
-        ]
-        real_isos: set[str] | None = None
-        if meta_candidates:
-            meta_df = pd.read_csv(io.BytesIO(archive.read(meta_candidates[0])))
-            if {"Country Code", "Region"}.issubset(meta_df.columns):
-                has_region = meta_df["Region"].notna() & (
-                    meta_df["Region"].astype("string").str.strip() != ""
-                )
-                real_isos = set(
-                    meta_df.loc[has_region, "Country Code"].astype("string").str.strip().str.upper()
-                )
+            real_isos: set[str] | None = None
+            if meta_candidates:
+                meta_df = pd.read_csv(io.BytesIO(archive.read(meta_candidates[0])))
+                if {"Country Code", "Region"}.issubset(meta_df.columns):
+                    has_region = meta_df["Region"].notna() & (
+                        meta_df["Region"].astype("string").str.strip() != ""
+                    )
+                    real_isos = set(
+                        meta_df.loc[has_region, "Country Code"].astype("string").str.strip().str.upper()
+                    )
+    except (zipfile.BadZipFile, pd.errors.ParserError, pd.errors.EmptyDataError, UnicodeDecodeError) as exc:
+        raise PipelineIntegrityError(
+            f"World Bank archive is corrupt ({exc}): {zip_path}. Run `fetch --force` to replace it."
+        ) from exc
     return raw_df, real_isos
 
 
@@ -525,7 +530,12 @@ def load_world_happiness_panel(xlsx_path: Path) -> pd.DataFrame:
     if not xlsx_path.exists() or xlsx_path.stat().st_size == 0:
         raise DatasetNotReadyError(f"World Happiness file missing or empty: {xlsx_path}")
 
-    raw = pd.read_excel(xlsx_path)
+    try:
+        raw = pd.read_excel(xlsx_path, engine="openpyxl")
+    except (zipfile.BadZipFile, KeyError, ValueError) as exc:
+        raise PipelineIntegrityError(
+            f"World Happiness workbook is corrupt ({exc}): {xlsx_path}. Run `fetch --force` to replace it."
+        ) from exc
     cols_by_lower = {str(c).strip().casefold(): c for c in raw.columns}
 
     country_col = next(

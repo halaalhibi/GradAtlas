@@ -213,3 +213,58 @@ def test_country_macro_joiner_enforces_many_to_one_and_lag_carry_forward() -> No
     )
     with pytest.raises(PipelineIntegrityError):
         CountryMacroJoiner().apply(ctx_dup)
+
+
+def test_stale_official_peg_is_replaced_without_distorting_ppp() -> None:
+    def row(rid: str, currency: str, comp: float, usd: float, country: str) -> dict[str, object]:
+        return {
+            "survey_year": 2026,
+            "response_id": rid,
+            "country_raw": country,
+            "currency_raw": currency,
+            "comp_total_raw": comp,
+            "comp_freq_raw": None,
+            "converted_usd_raw": usd,
+            "review_flag": False,
+            "review_reason": pd.NA,
+        }
+
+    # Official MMK is 2,100 per USD, but the survey converted at 4,200 (a 2x stale peg).
+    frame = pd.DataFrame([
+        row("peg", "MMK", 42_000_000.0, 10_000.0, "Myanmar"),
+        row("peg_recovered", "MMK", 84_000_000.0, np.nan, "Myanmar"),
+        row("top_coded", "MMK", 9e12, 1_000_000.0, "Myanmar"),
+        row("abroad", "MMK", 42_000_000.0, 10_000.0, "Germany"),
+        # A survey rate stronger than the annual average is ordinary depreciation: keep official FX.
+        row("depreciating", "ARS", 10_000_000.0, 20_000.0, "Argentina"),
+        # Kuna pay after euro adoption: the official series is in EUR, so only the USD figure is corrected.
+        row("legacy_kuna", "HRK", 400_000.0, 57_000.0, "Croatia"),
+    ])
+    frame["review_reason"] = frame["review_reason"].astype("string")
+    context = PipelineContext(
+        run_id="peg-test",
+        frame=frame,
+        country_indicators=pd.DataFrame([
+            {"country_iso": "MMR", "year": 2026, "ppp_price_ratio": 0.25, "happiness_score": 4.0},
+            {"country_iso": "DEU", "year": 2026, "ppp_price_ratio": 0.80, "happiness_score": 6.8},
+            {"country_iso": "ARG", "year": 2026, "ppp_price_ratio": 0.50, "happiness_score": 6.2},
+            {"country_iso": "HRV", "year": 2026, "ppp_price_ratio": 0.50, "happiness_score": 5.9},
+        ]),
+        currency_fx=pd.DataFrame([
+            {"currency_code": "MMK", "year": 2026, "lcu_per_usd": 2_100.0},
+            {"currency_code": "ARS", "year": 2026, "lcu_per_usd": 1_000.0},
+            {"currency_code": "HRK", "year": 2026, "lcu_per_usd": 0.92},
+        ]),
+    )
+    CompensationNormalizer().apply(context)
+    CountryMacroJoiner().apply(context)
+    by_id = context.frame.set_index("response_id")
+
+    assert math.isclose(by_id.loc["peg", "salary_usd_annual"], 10_000.0)
+    assert math.isclose(by_id.loc["peg_recovered", "salary_usd_annual"], 20_000.0)
+    assert math.isclose(by_id.loc["depreciating", "salary_usd_annual"], 10_000.0)
+    assert by_id.loc["depreciating", "fx_peg_adjustment"] == 1.0
+    # PPP pay equals local pay / PPP factor (0.25 * 2,100), independent of the FX rate used for USD.
+    assert math.isclose(by_id.loc["peg", "salary_ppp_usd"], 42_000_000.0 / (0.25 * 2_100.0))
+    assert math.isclose(by_id.loc["abroad", "salary_ppp_usd"], 10_000.0 / 0.80)
+    assert math.isclose(by_id.loc["legacy_kuna", "salary_ppp_usd"], 57_000.0 / 0.50)
