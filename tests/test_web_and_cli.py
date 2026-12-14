@@ -64,3 +64,27 @@ def test_cli_subcommands_audit_and_rank(ingested_container, capsys) -> None:
     )
     assert rank_code == 0
     assert capsys.readouterr().out.strip()
+
+
+def test_adversarial_http_and_cli_inputs_never_return_500_or_traceback(api_client, capsys) -> None:
+    for url in [
+        "/api/v1/rankings?lang=C%3BPython",
+        "/api/v1/rankings?pay_weight=NaN",
+        "/api/v1/rankings?pay_weight=Infinity",
+        "/api/v1/compare?country=USA",
+    ]:
+        resp = api_client.get(url)
+        assert resp.status_code == 422
+        assert "traceback" not in resp.text.lower()
+
+    sqli = api_client.get("/api/v1/audit/quarantine?reason=%27%20OR%20%271%27%3D%271")
+    assert sqli.status_code == 200
+    assert "traceback" not in sqli.text.lower()
+
+    assert cli.main(["--data-dir", "/dev/null/impossible", "fetch"]) == 1
+    out1 = capsys.readouterr().out
+    assert "Error:" in out1 and "Traceback" not in out1
+
+    assert cli.main(["serve", "--port", "-5"]) == 1
+    out2 = capsys.readouterr().out
+    assert "Error:" in out2 and "Traceback" not in out2

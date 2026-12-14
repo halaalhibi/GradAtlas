@@ -91,3 +91,20 @@ def test_gradatlas_error_payload_envelope() -> None:
         }
     }
     assert "traceback" not in str(error.to_payload()).lower()
+
+
+def test_profile_query_rejects_delimiter_injection_and_oversized_payloads() -> None:
+    with pytest.raises(ValidationError):
+        ProfileQuery(languages=("C;Python",))
+
+    with pytest.raises(ValidationError):
+        ProfileQuery(roles=("Backend;Frontend",))
+
+    with pytest.raises(ValidationError):
+        ProfileQuery(languages=("Python\x00",))
+
+    with pytest.raises(ValidationError):
+        ProfileQuery(languages=("A" * 101,))
+
+    with pytest.raises(ValidationError):
+        ProfileQuery(languages=tuple(f"Lang{i}" for i in range(51)))

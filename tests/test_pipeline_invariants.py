@@ -1,11 +1,20 @@
 """Integration and invariant tests for the polymorphic CleaningStep ETL pipeline."""
 
+import math
+
+import numpy as np
 import pandas as pd
 import pytest
 
 from domain.contracts import PipelineContext
 from domain.errors import PipelineIntegrityError
-from pipeline.steps import IdentityValidator, ReplayDeduplicator, SchemaUnifier
+from pipeline.steps import (
+    CompensationNormalizer,
+    CountryMacroJoiner,
+    IdentityValidator,
+    ReplayDeduplicator,
+    SchemaUnifier,
+)
 
 
 def make_context(frame: pd.DataFrame) -> PipelineContext:
@@ -88,3 +97,119 @@ def test_pipeline_integrity_error_is_a_domain_error() -> None:
 
     assert error.to_payload()["error"]["code"] == "pipeline_integrity_error"
     assert error.status_code == 500
+
+
+def test_compensation_normalizer_recovers_fx_and_never_zero_fills() -> None:
+    fx_table = pd.DataFrame(
+        [
+            {"currency_code": "EUR", "year": 2024, "lcu_per_usd": 0.90},
+            {"currency_code": "USD", "year": 2024, "lcu_per_usd": 1.00},
+        ]
+    )
+    raw = pd.DataFrame(
+        [
+            {
+                "survey_year": 2024,
+                "ResponseId": "fx",
+                "Country": "Germany",
+                "Currency": "EUR\tEuropean Euro",
+                "CompTotal": 4500.0,
+                "CompFreq": "Monthly",
+                "ConvertedCompYearly": np.nan,
+            },
+            {
+                "survey_year": 2024,
+                "ResponseId": "low",
+                "Country": "United States",
+                "Currency": "USD\tUS dollar",
+                "CompTotal": np.nan,
+                "CompFreq": None,
+                "ConvertedCompYearly": 1.0,
+            },
+            {
+                "survey_year": 2024,
+                "ResponseId": "high",
+                "Country": "United States",
+                "Currency": "USD\tUS dollar",
+                "CompTotal": np.nan,
+                "CompFreq": None,
+                "ConvertedCompYearly": 999_000_000.0,
+            },
+            {
+                "survey_year": 2024,
+                "ResponseId": "unknown",
+                "Country": "Faroe Islands",
+                "Currency": "none\tFaroese krona",
+                "CompTotal": 50000.0,
+                "CompFreq": "Yearly",
+                "ConvertedCompYearly": np.nan,
+            },
+        ]
+    )
+    ctx = PipelineContext(
+        run_id="comp-test",
+        frame=raw,
+        country_indicators=pd.DataFrame(),
+        currency_fx=fx_table,
+    )
+    SchemaUnifier().apply(ctx)
+    CompensationNormalizer().apply(ctx)
+    by_id = ctx.frame.set_index("response_id")
+
+    assert math.isclose(by_id.loc["fx", "salary_usd_annual"], 60_000.0, rel_tol=1e-6)
+    assert bool(by_id.loc["fx", "recovered_fx_salary"]) is True
+
+    for rid, reason in [
+        ("low", "salary_below_floor"),
+        ("high", "salary_above_ceiling"),
+        ("unknown", "unknown_currency"),
+    ]:
+        assert pd.isna(by_id.loc[rid, "salary_usd_annual"])
+        assert bool(by_id.loc[rid, "review_flag"]) is True
+        assert reason in str(by_id.loc[rid, "review_reason"])
+
+
+def test_country_macro_joiner_enforces_many_to_one_and_lag_carry_forward() -> None:
+    macro = pd.DataFrame(
+        [
+            {
+                "country_iso": "DEU",
+                "year": 2022,
+                "country_name": "Germany",
+                "ppp_factor": 0.72,
+                "fx_rate": 0.90,
+                "ppp_price_ratio": 0.80,
+                "happiness_score": 6.8,
+            }
+        ]
+    )
+    rows = pd.DataFrame(
+        [
+            {"survey_year": 2022, "response_id": "a", "country_raw": "Germany", "salary_usd_annual": 80_000.0},
+            {"survey_year": 2025, "response_id": "b", "country_raw": "Germany", "salary_usd_annual": 80_000.0},
+            {"survey_year": 2026, "response_id": "c", "country_raw": "Germany", "salary_usd_annual": 80_000.0},
+        ]
+    )
+    ctx = PipelineContext(
+        run_id="macro-test",
+        frame=rows,
+        country_indicators=macro,
+        currency_fx=pd.DataFrame(),
+    )
+    CountryMacroJoiner().apply(ctx)
+    by_id = ctx.frame.set_index("response_id")
+
+    assert math.isclose(by_id.loc["a", "salary_ppp_usd"], 100_000.0)
+    assert math.isclose(by_id.loc["b", "salary_ppp_usd"], 100_000.0)
+    assert int(by_id.loc["b", "ppp_source_year"]) == 2022
+    assert pd.isna(by_id.loc["c", "salary_ppp_usd"])
+
+    dup_macro = pd.concat([macro, macro], ignore_index=True)
+    ctx_dup = PipelineContext(
+        run_id="dup-macro",
+        frame=rows.head(1).copy(),
+        country_indicators=dup_macro,
+        currency_fx=pd.DataFrame(),
+    )
+    with pytest.raises(PipelineIntegrityError):
+        CountryMacroJoiner().apply(ctx_dup)
