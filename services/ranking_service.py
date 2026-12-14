@@ -444,6 +444,12 @@ class RankingService:
             }
 
         salary_by_iso = compute_grouped_salary_stats(valid, "country_iso")
+        ppp_counts = (
+            valid.loc[valid["salary_ppp_usd"].notna()]
+            .groupby("country_iso", sort=False)
+            .size()
+            .to_dict()
+        )
 
         # Sort ascending by survey_year so groupby().last() picks the newest non-null macro indicator.
         latest_meta = (
@@ -481,8 +487,9 @@ class RankingService:
             happiness = _safe_float(meta["happiness_score"], digits=3)
             hap_year = _safe_int(meta["happiness_source_year"])
 
+            n_ppp = int(ppp_counts.get(iso_str, 0))
             missing_ppp = ppp_ratio is None or ppp_year is None or (
-                sal.n_measured > 0 and sal.median_ppp_usd is None
+                sal.n_measured > 0 and n_ppp == 0
             )
             missing_hap = happiness is None or hap_year is None
 
@@ -506,15 +513,23 @@ class RankingService:
                 )
                 continue
 
-            if sal.n_measured < query.min_n:
+            effective_n = min(sal.n_measured, n_ppp) if weights.pay_mode == "ppp" else sal.n_measured
+            if effective_n < query.min_n:
+                if weights.pay_mode == "ppp" and n_ppp < sal.n_measured:
+                    reason = (
+                        f"Fewer than {query.min_n} PPP-measured salaries "
+                        f"({n_ppp} PPP / {sal.n_measured} nominal measured)"
+                    )
+                else:
+                    reason = f"Fewer than {query.min_n} measured salaries ({sal.n_measured} measured)"
                 suppressed.append(
                     SuppressedCountryRow(
                         country_iso=iso_str,
                         country_name=cname,
                         exclusion_bucket="insufficient_sample",
-                        reason=f"Fewer than {query.min_n} measured salaries ({sal.n_measured} measured)",
+                        reason=reason,
                         n_total=sal.n_total,
-                        n_measured=sal.n_measured,
+                        n_measured=effective_n,
                         median_usd=sal.median_usd,
                     )
                 )
@@ -889,7 +904,7 @@ class RankingService:
         ranked_rows: list[CountryRankRow] = result["ranked"]
 
         buf = io.StringIO()
-        writer = csv.writer(buf)
+        writer = csv.writer(buf, lineterminator="\n")
         writer.writerow(
             [
                 "rank",

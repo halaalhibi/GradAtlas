@@ -176,7 +176,7 @@ export const kAxis = { formatter: (v) => "$" + v + "k" };
 const MAP_ALIAS = {
   "United States of America": "United States", USA: "United States",
   "United Kingdom of Great Britain and Northern Ireland": "United Kingdom",
-  "Russian Federation": "Russia", "Korea, Rep.": "Korea", "South Korea": "Korea", "Republic of Korea": "Korea",
+  "Russian Federation": "Russia", "Korea, Rep.": "Korea", "South Korea": "Korea", "Republic of Korea": "Korea", "North Korea": "Dem. Rep. Korea",
   "Iran, Islamic Rep.": "Iran", "Iran, Islamic Republic of...": "Iran", "Egypt, Arab Rep.": "Egypt",
   Turkiye: "Turkey", "Türkiye": "Turkey", Czechia: "Czech Rep.", "Czech Republic": "Czech Rep.",
   "Viet Nam": "Vietnam", "Slovak Republic": "Slovakia", "Bosnia and Herzegovina": "Bosnia and Herz.",

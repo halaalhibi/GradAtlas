@@ -207,7 +207,17 @@ _LANGUAGE_ALIASES: dict[str, str] = {
     "Bash/Shell (all shells)": "Bash/Shell",
     "Bash/Shell/PowerShell": "Bash/Shell",
     "Visual Basic (.Net)": "Visual Basic",
+    "Matlab": "MATLAB",
+    "LISP": "Lisp",
+    "Cobol": "COBOL",
 }
+
+_IGNORED_LANGUAGE_TOKENS: frozenset[str] = frozenset(
+    {
+        "Other(s):",
+        "Other, please specify",
+    }
+)
 
 _FREQUENCY_FACTORS: dict[str, float] = {
     "weekly": 52.0,
@@ -564,7 +574,9 @@ class ProfileNormalizer(CleaningStep):
             .str.strip()
             .replace(_LANGUAGE_ALIASES)
         )
-        exploded_langs = exploded_langs.loc[exploded_langs != ""]
+        exploded_langs = exploded_langs.loc[
+            (exploded_langs != "") & (~exploded_langs.isin(_IGNORED_LANGUAGE_TOKENS))
+        ]
         if not exploded_langs.empty:
             lang_pairs = pd.DataFrame(
                 {"_row": exploded_langs.index, "_lang": exploded_langs.to_numpy()}

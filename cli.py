@@ -31,7 +31,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     rank = sub.add_parser("rank", help="rank countries")
     rank.add_argument("--role", action="append", default=[])
+    rank.add_argument("--role-match", choices=["any", "all"], default="any")
     rank.add_argument("--lang", action="append", default=[])
+    rank.add_argument("--lang-match", choices=["any", "all"], default="any")
+    rank.add_argument("--exp-band", default=None)
+    rank.add_argument("--ed-level", default=None)
+    rank.add_argument("--work-mode", default=None)
     rank.add_argument("--year-start", type=int, default=2024)
     rank.add_argument("--year-end", type=int, default=2026)
     rank.add_argument("--min-n", type=int, default=30)
@@ -106,7 +111,12 @@ def main(argv: list[str] | None = None) -> int:
 
             query = ProfileQuery(
                 roles=tuple(args.role),
+                role_match=args.role_match,
                 languages=tuple(args.lang),
+                language_match=args.lang_match,
+                exp_band=args.exp_band,
+                ed_level=args.ed_level,
+                work_mode=args.work_mode,
                 year_start=args.year_start,
                 year_end=args.year_end,
                 min_n=args.min_n,
@@ -114,7 +124,7 @@ def main(argv: list[str] | None = None) -> int:
             weights = RankingWeights(pay_mode=args.pay_mode)
             ranking = build_container(config).ranking
             if args.csv:
-                print(ranking.export_rankings_csv(query, weights))
+                print(ranking.export_rankings_csv(query, weights), end="")
             else:
                 print(json.dumps(ranking.rank_countries(query, weights), indent=2, default=to_json))
 

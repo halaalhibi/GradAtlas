@@ -25,6 +25,9 @@ RAW_NA_TOKENS: tuple[str, ...] = (
     "NA",
     "N/A",
     "n/a",
+    "NaN",
+    "nan",
+    "<NA>",
     "null",
     "NULL",
     "None",
@@ -63,8 +66,25 @@ class AppConfig:
             config = cls.for_data_dir(Path(data_dir))
         else:
             config = cls()
-        host = os.environ.get("GRADATLAS_HOST", config.host)
-        port = int(os.environ.get("GRADATLAS_PORT", config.port))
+        host = os.environ.get("GRADATLAS_HOST") or config.host
+        raw_port = os.environ.get("GRADATLAS_PORT", "").strip()
+        if raw_port:
+            try:
+                port = int(raw_port)
+            except ValueError as exc:
+                from domain.errors import ValidationError
+
+                raise ValidationError(
+                    f"Invalid GRADATLAS_PORT={raw_port!r}; expected an integer between 1 and 65535."
+                ) from exc
+            if not (1 <= port <= 65535):
+                from domain.errors import ValidationError
+
+                raise ValidationError(
+                    f"GRADATLAS_PORT must be between 1 and 65535 (received {port})."
+                )
+        else:
+            port = config.port
         return replace(config, host=host, port=port)
 
     @classmethod

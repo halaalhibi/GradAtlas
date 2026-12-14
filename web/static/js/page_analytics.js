@@ -17,6 +17,23 @@ import { $, esc, apiGet, toParams, getState, initGlobalShell, handleApiError, se
 import { setChart, setEmpty, baseOption, onThemeChange, salaryOf, formatK, formatN, formatPct, formatIqr, toK, T, cat, val, leg, hbar, vbar, kAxis } from "./charts.js";
 
 const DEGREE_LABELS = { bachelors: "Bachelor's", masters: "Master's", doctoral: "Doctoral", non_degree: "Self-Taught", professional: "Associate" };
+const ROLE_SHORT = {
+  "Full-Stack Developer": "Full-Stack",
+  "Backend Developer": "Backend",
+  "Frontend Developer": "Frontend",
+  "Mobile Developer": "Mobile",
+  "AI / ML & Data Scientist": "AI / ML",
+  "Data Engineer": "Data Eng.",
+  "Data / Business Analyst": "Data Analyst",
+  "DevOps / Cloud / SRE": "DevOps / Cloud",
+  "Desktop / Enterprise Developer": "Desktop",
+  "Embedded / Systems Developer": "Embedded",
+  "QA / Test Engineer": "QA / Test",
+  "Security Professional": "Security",
+  "Game / Graphics Developer": "Game / Graphics",
+  "Engineering Manager / Architect": "Eng. Manager",
+};
+const shortRole = (r) => ROLE_SHORT[r] || r;
 let scope = "global";
 let countryIso = "";
 let eduView = "all";
@@ -89,7 +106,7 @@ function drawRoles() {
     yAxis: val({ scale: true, axisLabel: { color: T.mut, ...kAxis } }),
     series: [{ type: "scatter", data: points, symbolSize: (d) => 10 + 34 * Math.sqrt((d[2] || 0) / maxN),
       itemStyle: { color: T.acc, opacity: 0.72, borderColor: T.bg, borderWidth: 1.5 },
-      label: { show: true, position: "top", fontSize: 10, color: T.ink, formatter: (p) => p.name.split(/[ /]/)[0] }, labelLayout: { hideOverlap: true }, emphasis: { scale: 1.15 } }],
+      label: { show: true, position: "top", fontSize: 10, color: T.ink, formatter: (p) => shortRole(p.name) }, labelLayout: { hideOverlap: true }, emphasis: { scale: 1.15 } }],
   });
 }
 
@@ -199,7 +216,7 @@ function drawEdu() {
     grid: { left: 8, right: 8, top: 10, bottom: 40, containLabel: true },
     legend: leg(),
     tooltip: { ...baseOption().tooltip, trigger: "axis", axisPointer: { type: "shadow" }, valueFormatter: (v) => (v == null ? "—" : formatK(v * 1000)) },
-    xAxis: cat(roles.map((r) => r.split(" ")[0]), { axisLabel: { color: T.ink, fontSize: 12, interval: 0 } }),
+    xAxis: cat(roles.map(shortRole), { axisLabel: { color: T.ink, fontSize: 12, interval: 0 } }),
     yAxis: val({ min: 0, axisLabel: { color: T.mut, ...kAxis } }),
     series: degrees.map((d, i) => {
       const map = Object.fromEntries((d.by_role || []).map((x) => [x.role, x.median_ppp_usd]));

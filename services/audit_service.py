@@ -202,12 +202,17 @@ class AuditService:
             return {
                 "has_run": False,
                 "latest": None,
+                "reconciled": False,
                 "waterfall": [],
                 "per_year": [],
                 "history": [],
                 "quarantine_reasons": {},
                 "review_reasons": {},
                 "unmatched_countries": [],
+                "macro_vintages": {
+                    "latest_ppp_year": None,
+                    "latest_happiness_year": None,
+                },
             }
 
         waterfall = [

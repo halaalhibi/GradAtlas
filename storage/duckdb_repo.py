@@ -80,41 +80,73 @@ class DuckDBRepository(MetadataRepository):
         """Atomically persist an ETL run summary, quarantined records, and macro indicators inside one transaction."""
         self.initialize_schema()
 
-        # lists and dicts are stored as JSON text
+        # Lists and dicts are serialized as JSON text columns.
         data = asdict(summary)
-        for key in ["survey_years", "unmatched_countries", "review_reasons", "quarantine_reasons", "per_year"]:
+        for key in (
+            "survey_years",
+            "unmatched_countries",
+            "review_reasons",
+            "quarantine_reasons",
+            "per_year",
+        ):
             data[key] = json.dumps(data[key])
 
-        quarantine_rows = []
-        for i, r in enumerate(quarantine_records):
-            quarantine_rows.append((r.run_id, i, r.survey_year, r.response_id, r.reason, r.raw_payload_json))
+        q_df = (
+            pd.DataFrame(
+                [
+                    {
+                        "run_id": r.run_id,
+                        "row_num": i,
+                        "survey_year": int(r.survey_year),
+                        "response_id": r.response_id,
+                        "reason": r.reason,
+                        "raw_payload_json": r.raw_payload_json,
+                    }
+                    for i, r in enumerate(quarantine_records)
+                ]
+            )
+            if quarantine_records
+            else None
+        )
 
-        indicator_rows = []
-        for row in country_indicators.to_dict("records"):
-            values = []
-            for col in ["country_iso", "country_name", "year", "ppp_factor", "fx_rate", "happiness_score"]:
-                value = row.get(col)
-                if pd.isna(value):
-                    value = None
-                values.append(value)
-            indicator_rows.append(values)
+        ind_cols = ["country_iso", "country_name", "year", "ppp_factor", "fx_rate", "happiness_score"]
+        ind_df = (
+            country_indicators.loc[:, ind_cols].copy()
+            if country_indicators is not None and not country_indicators.empty
+            else None
+        )
 
         con = duckdb.connect(str(self.db_path))
         try:
             con.execute("BEGIN TRANSACTION")
+            con.execute("DELETE FROM audit_runs WHERE run_id = ?", [summary.run_id])
             con.execute(
                 "INSERT INTO audit_runs VALUES (" + ", ".join(["?"] * 17) + ")",
                 list(data.values()),
             )
-            if quarantine_rows:
-                con.executemany("INSERT INTO quarantine_rows VALUES (?, ?, ?, ?, ?, ?)", quarantine_rows)
+            con.execute("DELETE FROM quarantine_rows WHERE run_id = ?", [summary.run_id])
+            if q_df is not None:
+                con.register("_q_df", q_df)
+                con.execute(
+                    "INSERT INTO quarantine_rows "
+                    "SELECT run_id, row_num, survey_year, response_id, reason, raw_payload_json FROM _q_df"
+                )
             con.execute("DELETE FROM country_indicators")
-            if indicator_rows:
-                con.executemany("INSERT INTO country_indicators VALUES (?, ?, ?, ?, ?, ?)", indicator_rows)
+            if ind_df is not None:
+                con.register("_ind_df", ind_df)
+                con.execute(
+                    "INSERT INTO country_indicators "
+                    "SELECT country_iso, country_name, year, ppp_factor, fx_rate, happiness_score FROM _ind_df"
+                )
+            if self.parquet_path is not None and Path(self.parquet_path).exists():
+                con.execute(
+                    "CREATE OR REPLACE TABLE clean_responses AS SELECT * FROM read_parquet(?)",
+                    [str(self.parquet_path)],
+                )
             con.execute("COMMIT")
         except Exception as e:
             con.execute("ROLLBACK")
-            raise StorageError(f"Could not save ingestion run: {e}")
+            raise StorageError(f"Could not save ingestion run: {e}") from e
         finally:
             con.close()
 
@@ -127,6 +159,8 @@ class DuckDBRepository(MetadataRepository):
 
     def list_audit_runs(self, limit: int = 10) -> list[AuditRunSummary]:
         """Return historical ETL audit runs ordered newest first."""
+        if not self.db_path.exists():
+            return []
         self.initialize_schema()
         con = duckdb.connect(str(self.db_path))
         try:
@@ -156,6 +190,8 @@ class DuckDBRepository(MetadataRepository):
         offset: int = 0,
     ) -> tuple[list[QuarantineRecord], int]:
         """Execute parameterized SQL query over quarantined rows with optional filters and pagination."""
+        if not self.db_path.exists():
+            return [], 0
         self.initialize_schema()
 
         conditions = []
@@ -193,6 +229,8 @@ class DuckDBRepository(MetadataRepository):
         country_iso: str | None = None,
     ) -> list[dict[str, object]]:
         """Query historical World Bank PPP and World Happiness panel records."""
+        if not self.db_path.exists():
+            return []
         self.initialize_schema()
 
         sql = "SELECT country_iso, country_name, year, ppp_factor, fx_rate, happiness_score FROM country_indicators"
@@ -213,12 +251,29 @@ class DuckDBRepository(MetadataRepository):
         return [dict(zip(names, row)) for row in rows]
 
     def verify_parquet_parity(self, expected_rows: int) -> bool:
-        """Verify via DuckDB `read_parquet` that the columnar store row count equals `expected_rows`."""
+        """Verify via DuckDB `read_parquet` and `clean_responses` that both stores equal `expected_rows`."""
         if self.parquet_path is None or not Path(self.parquet_path).exists():
             return False
         con = duckdb.connect()
         try:
-            count = con.execute(f"SELECT COUNT(*) FROM read_parquet('{self.parquet_path}')").fetchone()[0]
+            parquet_count = int(
+                con.execute(
+                    "SELECT COUNT(*) FROM read_parquet(?)",
+                    [str(self.parquet_path)],
+                ).fetchone()[0]
+            )
         finally:
             con.close()
-        return count == expected_rows
+        if parquet_count != expected_rows:
+            return False
+
+        if self.db_path.exists():
+            db_con = duckdb.connect(str(self.db_path))
+            try:
+                tables = {row[0] for row in db_con.execute("SHOW TABLES").fetchall()}
+                if "clean_responses" in tables:
+                    db_count = int(db_con.execute("SELECT COUNT(*) FROM clean_responses").fetchone()[0])
+                    return db_count == expected_rows
+            finally:
+                db_con.close()
+        return True

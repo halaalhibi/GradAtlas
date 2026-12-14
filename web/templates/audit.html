@@ -110,13 +110,13 @@
           </tr>
           <tr>
             <td data-l="Stage"><b>5 · CompensationNormalizer</b></td>
-            <td data-l="Problem">156 currencies, weekly/monthly/yearly pay, ~13k missing SO USD conversions, broken tokens, and <code>$1</code>/<code>$999M</code> troll outliers</td>
+            <td data-l="Problem">156 currencies, weekly/monthly/yearly pay, 10,037 missing SO USD conversions recovered, broken tokens, and <code>$1</code>/<code>$999M</code> troll outliers</td>
             <td data-l="Example"><code>"TRY\tTurkish lira"</code> + <code>"Monthly"</code>, <code>"none\tFaroese krona"</code>, <code>$999,999,999</code></td>
             <td data-l="Fix"><code>.str.extract(r"^([A-Z]{3})")</code> × frequency factor ÷ annual World Bank FX; unknown units or <code>&lt;$1k</code>/<code>&gt;$1M</code> → <code>NaN</code> + <code>review_flag=True</code> (never <code>0</code>)</td>
           </tr>
           <tr>
             <td data-l="Stage"><b>6 · CountryMacroJoiner</b></td>
-            <td data-l="Problem">World Bank 4-row junk header &amp; wide year columns, archived <code>DS57</code> PPP distortion, 39–56 country name mismatches, and macro publication lag</td>
+            <td data-l="Problem">World Bank 4-row junk header &amp; wide year columns, Euro-rebasing FX mismatch (<code>BGR</code>/<code>HRV</code>), 39–56 country name mismatches, and macro publication lag</td>
             <td data-l="Example"><code>"Turkey"</code> ↔ <code>"Turkiye"</code>, <code>"Czech Republic"</code> ↔ <code>"Czechia"</code>, 2026 survey vs. 2025 PPP</td>
             <td data-l="Fix"><code>skiprows=4</code> + <code>.melt()</code>, compute <code>PA.NUS.PPP / PA.NUS.FCRF</code> (<code>USA=1.0</code>), ISO-3 alias map, <code>≤3 yr</code> carry-forward with source-year tracking, <code>merge(..., how="left", validate="many_to_one", indicator=True)</code></td>
           </tr>
@@ -148,7 +148,7 @@
           <tr>
             <td data-l="Artifact"><code>data/processed/clean_responses.parquet</code></td>
             <td data-l="Engine">PyArrow + Polars</td>
-            <td data-l="Contents">Zstd-compressed columnar table (~15 MB vs. 1.06 GB raw CSVs) preserving exact binary dtypes</td>
+            <td data-l="Contents">Zstd-compressed columnar table (9.45 MB vs. 1.06 GB raw files — 112× smaller) preserving exact binary dtypes</td>
             <td data-l="Role"><code>pl.scan_parquet().filter(...).select(...)</code> loads only needed columns and matching rows for sub-20ms medians, IQRs &amp; trends</td>
           </tr>
         </tbody>
