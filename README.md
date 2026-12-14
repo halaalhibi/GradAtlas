@@ -10,7 +10,7 @@ GradAtlas helps graduating software and data engineers evaluate two connected ca
 2. **Which job role, stack, and degree to target (`/analytics`):** Inspect the share of new graduates in each role versus compensation across 14 canonical job roles, programming language quadrants, 2D experience-by-salary density heatmaps (`p25`/`p50`/`p75`), degree payoff (`Bachelor's` vs. `Master's` vs. `Doctoral` vs. `Self-Taught`), and within-country local vs. remote salary arbitrage.
 3. **Glass-box data governance (`/audit`):** Every row is conserved (`kept + replays + quarantined == raw`), outliers are flagged as `NaN` rather than zero-filled, omitted survey questions (`2020–2021` `RemoteWork`) remain honest `null` gaps with missing-data sensitivity bounds, and every quarantined raw record is searchable through DuckDB.
 
-See [CLEANING_REPORT.md](CLEANING_REPORT.md) for the complete step-by-step data-cleaning report, per-year reconciliation table, and 16 real-world dirty-data fixes.
+See [CLEANING_REPORT.md](CLEANING_REPORT.md) for the complete step-by-step data-cleaning report, per-year reconciliation table, and 19 real-world dirty-data fixes.
 
 ---
 
@@ -20,7 +20,7 @@ See [CLEANING_REPORT.md](CLEANING_REPORT.md) for the complete step-by-step data-
 | :--- | :--- | :--- |
 | **ETL & Cleaning** | **Python 3.13 + Pandas + NumPy** | Vectorized 6-stage `CleaningStep` pipeline (`pipeline/`), currency/FX recovery, ISO-3 harmonization, `many_to_one` macro join validation |
 | **Relational DB** | **DuckDB (`data/processed/gradatlas.duckdb`)** | ACID persistence of `clean_responses`, `audit_runs`, `quarantine_rows`, and `country_indicators` with primary-key integrity |
-| **Columnar Store** | **Parquet (Zstd) + Polars (`storage/parquet_store.py`)** | `9.89 MB` Zstd-compressed `clean_responses.parquet` (`107×` smaller than `1.06 GB` raw files) with lazy row-predicate & column projection pushdown |
+| **Columnar Store** | **Parquet (Zstd) + Polars (`storage/parquet_store.py`)** | `9.84 MB` Zstd-compressed `clean_responses.parquet` (`108×` smaller than `1.06 GB` raw files) with lazy row-predicate & column projection pushdown |
 | **Services** | **Vectorized Pandas + NumPy (`services/`)** | Country ranking, career dossiers, 2–4 country comparison & sensitivity bounds, 2019–2026 trends, role/stack/degree/arbitrage analytics |
 | **Web & API** | **FastAPI + Uvicorn + Jinja2 + Apache ECharts** | 5 HTML views, 15 typed `/api/v1/*` JSON/CSV endpoints, OpenAPI `/docs`, offline-vendored Apache ECharts + world map |
 

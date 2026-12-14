@@ -81,7 +81,7 @@ function render() {
   const unit = unitOf(getState().pay_mode);
   $("roles-q").textContent = `X = share of new grads · Y = median pay (${unit}) · bubble = answers`;
   $("langs-q").textContent = `Y = median pay (${unit}) · dashed medians split languages into four quadrants`;
-  $("heat-q").textContent = `Pay in ${unitOf(results.heat && results.heat.currency_basis)} · darker = more developers · lines are p25, p50, p75`;
+  $("heat-q").textContent = `Pay in ${unitOf(results.heat && results.heat.currency_basis)} · stronger colour = more developers · lines are p25, p50, p75`;
   drawRoles();
   drawLangs();
   drawHeat();
@@ -221,7 +221,7 @@ function drawEdu() {
   const roles = Object.keys(size).sort((a, b) => size[b] - size[a]).slice(0, 5);
   if (!roles.length) return setEmpty("c-edu", true, "No role breakdown for these filters");
   setChart("c-edu", {
-    grid: { left: 8, right: 8, top: 10, bottom: 40, containLabel: true },
+    grid: { left: 8, right: 8, top: 10, bottom: 72, containLabel: true },
     legend: leg(),
     tooltip: { ...baseOption().tooltip, trigger: "axis", axisPointer: { type: "shadow" }, valueFormatter: (v) => (v == null ? "—" : formatK(v * 1000)) },
     xAxis: cat(roles.map(shortRole), { axisLabel: { color: T.ink, fontSize: 12, interval: 0 } }),

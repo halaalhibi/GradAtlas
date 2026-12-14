@@ -71,7 +71,7 @@
   <h2 style="margin-top:24px">Step-by-step cleaning fixes</h2>
   <p class="q">Real brokenness discovered in the raw exports and the vectorized Pandas operation that resolves each issue</p>
   <details class="panel" open>
-    <summary>All 6 cleaning stages &amp; raw-to-clean examples <span class="cnt2">16 fixes</span><span class="hint2">click to collapse</span></summary>
+    <summary>All 6 cleaning stages &amp; raw-to-clean examples <span class="cnt2">19 fixes</span><span class="hint2">click to collapse</span></summary>
     <div class="inner">
       <table class="stack" style="min-width:680px">
         <thead>
@@ -104,13 +104,13 @@
           </tr>
           <tr>
             <td data-l="Stage"><b>4 · ProfileNormalizer</b></td>
-            <td data-l="Problem">String experience bounds, curly vs. straight apostrophes in degrees, 15 remote phrasings + 2020–2021 gap, semicolon multi-roles</td>
+            <td data-l="Problem">String experience bounds, more experience than the respondent's age allows, curly vs. straight apostrophes in degrees, 15 remote phrasings + 2020–2021 gap, semicolon multi-roles</td>
             <td data-l="Example"><code>"Less than 1 year"</code>, <code>"Bachelor’s"</code> vs <code>"Bachelor's"</code>, <code>"Hybrid (leans heavy...)"</code></td>
             <td data-l="Fix"><code>.str.strip().str.casefold()</code>, <code>.replace()</code> to <code>0.5</code>/<code>50.0</code>, <code>np.select</code> bands, 14 canonical roles; unmeasured 2020–2021 remote stays <code>NA</code></td>
           </tr>
           <tr>
             <td data-l="Stage"><b>5 · CompensationNormalizer</b></td>
-            <td data-l="Problem">156 currencies, weekly/monthly/yearly pay, 10,037 missing SO USD conversions recovered, broken tokens, and <code>$1</code>/<code>$999M</code> troll outliers</td>
+            <td data-l="Problem">156 currencies, weekly/monthly/yearly pay, yearly pay ticked as monthly, missing SO USD conversions, exchange rates that ended in 1974, broken tokens, and <code>$1</code>/<code>$999M</code> troll outliers</td>
             <td data-l="Example"><code>"TRY\tTurkish lira"</code> + <code>"Monthly"</code>, <code>"none\tFaroese krona"</code>, <code>$999,999,999</code></td>
             <td data-l="Fix"><code>.str.extract(r"^([A-Z]{3})")</code> × frequency factor ÷ annual World Bank FX, with stale official pegs (e.g. Iran) replaced by the survey's own rate; unknown units or <code>&lt;$1k</code>/<code>&gt;$1M</code> → <code>NaN</code> + <code>review_flag=True</code> (never <code>0</code>)</td>
           </tr>
@@ -148,7 +148,7 @@
           <tr>
             <td data-l="Artifact"><code>data/processed/clean_responses.parquet</code></td>
             <td data-l="Engine">PyArrow + Polars</td>
-            <td data-l="Contents">Zstd-compressed columnar table (about 9.9 MB vs. 1.06 GB raw files — over 100× smaller) preserving exact binary dtypes</td>
+            <td data-l="Contents">Zstd-compressed columnar table (about 9.8 MB vs. 1.06 GB raw files — over 100× smaller) preserving exact binary dtypes</td>
             <td data-l="Role"><code>pl.scan_parquet().filter(...).select(...)</code> loads only needed columns and matching rows before Pandas computes medians, IQRs &amp; trends</td>
           </tr>
         </tbody>

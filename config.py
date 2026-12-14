@@ -23,6 +23,15 @@ SALARY_CEILING_USD: float = 1_000_000.0
 MAX_MACRO_CARRY_FORWARD_YEARS: int = 3
 STALE_PEG_DIVERGENCE_RATIO: float = 1.5
 
+# Pay-period plausibility, measured against the respondent's country median (Yearly answers rarely exceed 5x).
+FIRST_YEAR_WITHOUT_PAY_FREQUENCY: int = 2023
+PAY_PERIOD_MIN_COUNTRY_SAMPLE: int = 30
+PAY_PERIOD_HIGH_RATIO: float = 5.0
+PAY_PERIOD_YEARLY_FIT: tuple[float, float] = (0.4, 2.5)
+PAY_PERIOD_MONTHLY_FIT: tuple[float, float] = (0.5, 1.5)
+
+MIN_PLAUSIBLE_CAREER_START_AGE: int = 10
+
 RAW_NA_TOKENS: tuple[str, ...] = (
     "",
     "NA",

@@ -6,7 +6,13 @@ import numpy as np
 import pandas as pd
 
 from config import (
+    FIRST_YEAR_WITHOUT_PAY_FREQUENCY,
     MAX_MACRO_CARRY_FORWARD_YEARS,
+    MIN_PLAUSIBLE_CAREER_START_AGE,
+    PAY_PERIOD_HIGH_RATIO,
+    PAY_PERIOD_MIN_COUNTRY_SAMPLE,
+    PAY_PERIOD_MONTHLY_FIT,
+    PAY_PERIOD_YEARLY_FIT,
     SALARY_CEILING_USD,
     SALARY_FLOOR_USD,
     STALE_PEG_DIVERGENCE_RATIO,
@@ -30,6 +36,7 @@ _CANONICAL_CANDIDATES: dict[str, tuple[str, ...]] = {
     "ed_level_raw": ("ed_level_raw", "EdLevel", "Education"),
     "dev_type_raw": ("dev_type_raw", "DevType", "Role"),
     "years_pro_raw": ("years_pro_raw", "YearsCodePro", "WorkExp"),
+    "age_raw": ("age_raw", "Age"),
     "remote_raw": ("remote_raw", "RemoteWork", "WorkSetting", "WorkRemote"),
     "currency_raw": ("currency_raw", "Currency", "CurrencySymbol"),
     "comp_total_raw": ("comp_total_raw", "CompTotal", "Compensation"),
@@ -364,6 +371,15 @@ class ProfileNormalizer(CleaningStep):
         df["years_pro"] = years_pro
         _flag_review(df, invalid_exp, "unparseable_experience")
 
+        # Age is a number in 2019-2020 and a band later ("25-34 years old"); compare with the oldest age allowed.
+        age_text = df["age_raw"].astype("string")
+        oldest_age = pd.to_numeric(age_text.str.extract(r"(\d+)(?!.*\d{2})")[0], errors="coerce")
+        oldest_age = oldest_age.mask(age_text.str.contains("older", case=False, na=False))
+        impossible_exp = (years_pro > oldest_age - MIN_PLAUSIBLE_CAREER_START_AGE).fillna(False).astype(bool)
+        years_pro = years_pro.mask(impossible_exp, np.nan)
+        df["years_pro"] = years_pro
+        _flag_review(df, impossible_exp, "experience_exceeds_age")
+
         exp_band_arr = np.select(
             [
                 years_pro.notna() & (years_pro <= 2.0),
@@ -508,6 +524,33 @@ def _stale_peg_adjustment(
     return divergence.where(divergence >= STALE_PEG_DIVERGENCE_RATIO, 1.0).astype("float64")
 
 
+def _ambiguous_pay_period(
+    salary: pd.Series,
+    country_iso: pd.Series,
+    survey_year: pd.Series,
+    reported_factor: pd.Series,
+) -> pd.Series:
+    """Flag salaries that only fit their country when read with a different pay period."""
+    by_country = salary.groupby(country_iso)
+    typical = by_country.transform("median").where(
+        by_country.transform("count") >= PAY_PERIOD_MIN_COUNTRY_SAMPLE
+    )
+    ratio = salary / typical
+    # "Monthly"/"Weekly" was ticked, but the typed amount is already a normal yearly salary.
+    yearly_as_shorter = (
+        (reported_factor > 1.0)
+        & (ratio > PAY_PERIOD_HIGH_RATIO)
+        & (ratio / reported_factor).between(*PAY_PERIOD_YEARLY_FIT)
+    )
+    # Since 2023 the survey asks only for yearly pay, and some respondents still type one month.
+    monthly_as_yearly = (
+        (survey_year >= FIRST_YEAR_WITHOUT_PAY_FREQUENCY)
+        & reported_factor.isna()
+        & (ratio * 12.0).between(*PAY_PERIOD_MONTHLY_FIT)
+    )
+    return (yearly_as_shorter | monthly_as_yearly).fillna(False).astype(bool)
+
+
 class CompensationNormalizer(CleaningStep):
     """Normalizes raw multi-currency and multi-frequency compensation into annual USD without zero-filling."""
 
@@ -536,10 +579,12 @@ class CompensationNormalizer(CleaningStep):
         so_usd = pd.to_numeric(df["converted_usd_raw"], errors="coerce").astype("float64")
 
         freq_norm = df["comp_freq_raw"].astype("string").str.strip().str.casefold()
-        freq_factor = freq_norm.map(_FREQUENCY_FACTORS).astype("float64")
+        reported_factor = freq_norm.map(_FREQUENCY_FACTORS).astype("float64")
         # 2023+ editions removed CompFreq and report CompTotal/Compensation as annual totals.
-        annual_default_mask = (df["survey_year"] >= 2023) & freq_factor.isna()
-        freq_factor = freq_factor.mask(annual_default_mask, 1.0)
+        annual_default_mask = (
+            df["survey_year"] >= FIRST_YEAR_WITHOUT_PAY_FREQUENCY
+        ) & reported_factor.isna()
+        freq_factor = reported_factor.mask(annual_default_mask, 1.0)
 
         fx_table = context.currency_fx
         if fx_table is not None and not fx_table.empty:
@@ -606,8 +651,14 @@ class CompensationNormalizer(CleaningStep):
             index=original_index,
             dtype="float64",
         )
+        country_iso = df["country_raw"].str.strip().str.casefold().map(COUNTRY_ALIAS_TO_ISO3)
+        ambiguous_period = _ambiguous_pay_period(
+            salary_usd_annual, country_iso, df["survey_year"], reported_factor
+        )
+        salary_usd_annual = salary_usd_annual.mask(ambiguous_period)
         df["salary_usd_annual"] = salary_usd_annual
 
+        _flag_review(df, ambiguous_period, "ambiguous_pay_period")
         _flag_review(df, unknown_currency, "unknown_currency")
         _flag_review(df, below_floor, "salary_below_floor")
         _flag_review(df, above_ceiling, "salary_above_ceiling")
@@ -688,6 +739,15 @@ class CountryMacroJoiner(CleaningStep):
             ["ppp_price_ratio", "ppp_source_year", "happiness_score", "happiness_source_year"]
         ].reindex(full_idx)
 
+        # A year whose published ratio was rejected as implausible must not inherit an older one: an infinite
+        # marker stops the forward fill there and is turned back into NaN afterwards.
+        if {"ppp_factor", "fx_rate"}.issubset(ind.columns):
+            rejected = ind.loc[
+                ind["ppp_factor"].notna() & ind["fx_rate"].notna() & ind["ppp_price_ratio"].isna(),
+                ["country_iso", "year"],
+            ]
+            indexed.loc[pd.MultiIndex.from_frame(rejected), "ppp_price_ratio"] = np.inf
+
         limit = MAX_MACRO_CARRY_FORWARD_YEARS
         macro_lookup = pd.DataFrame(
             {
@@ -698,6 +758,8 @@ class CountryMacroJoiner(CleaningStep):
             },
             index=full_idx,
         ).reset_index()
+        blocked = np.isinf(macro_lookup["ppp_price_ratio"])
+        macro_lookup.loc[blocked, ["ppp_price_ratio", "ppp_source_year"]] = np.nan
         macro_lookup["country_iso"] = macro_lookup["country_iso"].astype("string")
         macro_lookup["year"] = macro_lookup["year"].astype("int32")
 

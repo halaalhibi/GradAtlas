@@ -7,7 +7,7 @@ import zipfile
 import numpy as np
 import pandas as pd
 
-from config import SURVEY_YEARS
+from config import MAX_MACRO_CARRY_FORWARD_YEARS, SURVEY_YEARS
 from domain.errors import DatasetNotReadyError, PipelineIntegrityError
 
 NON_GEOGRAPHIC_COUNTRIES: frozenset[str] = frozenset(
@@ -484,7 +484,8 @@ def build_currency_fx_table(wb_fx_zip_path: Path) -> pd.DataFrame:
     combined = pd.concat([mapped_fx, fallback_df], ignore_index=True)
     combined = combined.drop_duplicates(subset=["currency_code", "year"], keep="first")
 
-    # Vectorized grid reindexing across 2011..max(SURVEY_YEARS) so 2026 carries forward 2025 FX.
+    # Carry the last published rate forward for a few years only: some series ended decades ago (CUP in 1974,
+    # TMT in 2001), and an expired rate is worse than falling back to the survey's own USD value.
     min_year = min(2011, int(combined["year"].min())) if not combined.empty else 2019
     max_year = max(SURVEY_YEARS)
     all_years = np.arange(min_year, max_year + 1, dtype=np.int32)
@@ -496,9 +497,7 @@ def build_currency_fx_table(wb_fx_zip_path: Path) -> pd.DataFrame:
         combined.set_index(["currency_code", "year"])["lcu_per_usd"]
         .reindex(full_index)
         .groupby(level="currency_code")
-        .ffill()
-        .groupby(level="currency_code")
-        .bfill()
+        .ffill(limit=MAX_MACRO_CARRY_FORWARD_YEARS)
         .dropna()
         .reset_index()
     )

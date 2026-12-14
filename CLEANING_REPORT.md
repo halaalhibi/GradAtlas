@@ -11,7 +11,7 @@ GradAtlas integrates **11 official public files** totaling **1,062.9 MB** of raw
 | **World Happiness Report (Figure 2.1)** | `whr_2026_figure_2_1.xlsx` | `2011–2025` panel | `2,116` country-year life-evaluation rows |
 
 After executing the vectorized Pandas ETL pipeline, the `1,062.9 MB` raw corpus is distilled into:
-- **`data/processed/clean_responses.parquet` (`9.89 MB`, Zstd compressed)** — `511,309` reconciled responses across `22` canonical columns (`107×` storage reduction).
+- **`data/processed/clean_responses.parquet` (`9.84 MB`, Zstd compressed)** — `511,309` reconciled responses across `22` canonical columns (`108×` storage reduction).
 - **`data/processed/gradatlas.duckdb` (`~44 MB` after a first ingest; grows as later runs are kept)** — transactional relational database storing all `511,309` `clean_responses`, `audit_runs`, `33,457` searchable `quarantine_rows` with original JSON payloads, and the normalized `country_indicators` macro panel.
 
 ---
@@ -24,32 +24,34 @@ $$\text{kept\_rows} + \text{replays\_removed} + \text{quarantined\_rows} = \text
 
 | Survey Year | Raw Rows | Replays Removed | Quarantined Rows | Clean Kept Rows | Review-Flagged | Measured Salaries | Salary Coverage | FX-Recovered | Reconciled |
 | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
-| **2019** | 88,883 | 0 | 268 | 88,615 | 2,244 | 53,544 | 60.42% | 3 | Pass |
-| **2020** | 64,461 | 0 | 420 | 64,041 | 1,043 | 33,719 | 52.65% | 0 | Pass |
-| **2021** | 83,439 | 0 | 54 | 83,385 | 1,128 | 45,934 | 55.09% | 0 | Pass |
-| **2022** | 73,268 | 0 | 1,534 | 71,734 | 1,419 | 36,935 | 51.49% | 83 | Pass |
-| **2023** | 89,184 | 0 | 1,272 | 87,912 | 961 | 47,245 | 53.74% | 7 | Pass |
-| **2024** | 65,437 | 0 | 6,550 | 58,887 | 969 | 32,762 | 55.64% | **9,918** | Pass |
-| **2025** | 49,191 | 0 | 13,783 | 35,408 | 1,672 | 23,194 | 65.50% | 26 | Pass |
-| **2026** | 30,903 | 0 | 9,576 | 21,327 | 1,476 | 12,934 | 60.65% | 0 | Pass |
-| **Total** | **544,766** | **0** | **33,457** | **511,309** | **10,912** | **286,267** | **55.99%** | **10,037** | **Pass** |
+| **2019** | 88,883 | 0 | 268 | 88,615 | 4,310 | 51,717 | 58.36% | 3 | Pass |
+| **2020** | 64,461 | 0 | 420 | 64,041 | 1,899 | 32,895 | 51.37% | 0 | Pass |
+| **2021** | 83,439 | 0 | 54 | 83,385 | 2,074 | 45,015 | 53.98% | 0 | Pass |
+| **2022** | 73,268 | 0 | 1,534 | 71,734 | 2,556 | 35,832 | 49.95% | 79 | Pass |
+| **2023** | 89,184 | 0 | 1,272 | 87,912 | 1,669 | 46,584 | 52.99% | 7 | Pass |
+| **2024** | 65,437 | 0 | 6,550 | 58,887 | 1,688 | 32,074 | 54.47% | **9,760** | Pass |
+| **2025** | 49,191 | 0 | 13,783 | 35,408 | 2,257 | 22,629 | 63.91% | 26 | Pass |
+| **2026** | 30,903 | 0 | 9,576 | 21,327 | 1,847 | 12,580 | 58.99% | 0 | Pass |
+| **Total** | **544,766** | **0** | **33,457** | **511,309** | **18,300** | **279,326** | **54.63%** | **9,875** | **Pass** |
 
 **Quarantine breakdown (`33,457` rows):**
 - `missing_country`: `33,023` rows
 - `non_geographic_country`: `434` rows (`"Nomadic"`, `"Other Country (Not Listed Above)"`)
 
-**Review-flag breakdown (`10,912` rows — retained in clean dataset with `salary_usd_annual = NaN`):**
-- `salary_below_floor` (`< $1,000/yr` or `<= 0`): `6,758`
+**Review-flag breakdown (`18,300` rows — kept in the clean dataset with only the doubtful value set to `NaN`; a row can carry two flags):**
+- `ambiguous_pay_period` (yearly pay marked monthly, or the reverse): `6,947`
+- `salary_below_floor` (`< $1,000/yr` or `<= 0`): `6,743`
 - `salary_above_ceiling` (`> $1,000,000/yr`): `4,107`
+- `experience_exceeds_age`: `507`
 - `unparseable_experience`: `68`
-- `unknown_currency`: `9`
+- `unknown_currency`: `18`
 
 **Unmatched macro territories (`11` territories retained with nominal stats, no World Bank PPP match):**
 `Andorra`, `Cuba`, `Democratic People's Republic of Korea`, `Isle of Man`, `Liechtenstein`, `Monaco`, `North Korea`, `Somalia`, `Sudan`, `Syrian Arab Republic`, `Turkmenistan`.
 
 ---
 
-## 3. Sixteen Real-World Dirty-Data Problems & Vectorized Fixes
+## 3. Nineteen Real-World Dirty-Data Problems & Vectorized Fixes
 
 All transformations run via polymorphic `CleaningStep` stages (`pipeline/loaders.py`, `pipeline/reference.py`, `pipeline/steps.py`, `pipeline/runner.py`) using vectorized Pandas and NumPy operations with zero Python row loops over survey records.
 
@@ -168,7 +170,7 @@ df["country_name"] = df["country_iso"].map(ISO3_TO_CANONICAL_NAME).astype("strin
 ### Fix 8 — Tab-Polluted Currency Strings & Non-ISO Sentinels
 - **Problem:** In `2021–2026`, Stack Overflow encodes currencies as tab-delimited labels (`"EUR\tEuropean Euro"`, `"USD\tUnited States dollar"`) and includes non-convertible sentinel strings like `"none\tFaroese krona"`.
 - **Nuance:** A currency with no valid ISO-4217 code or FX conversion rate cannot be converted to USD and must **never** be coerced to `0`.
-- **Fix (`pipeline/steps.py`, `CompensationNormalizer`):** Extract leading 3-letter uppercase codes via vectorized regex `str.extract(r"^([A-Z]{3})\b")` and flag unconvertible rows (`9` rows) with `salary_usd_annual = NaN`, `review_flag = True`, `review_reason = "unknown_currency"`.
+- **Fix (`pipeline/steps.py`, `CompensationNormalizer`):** Extract leading 3-letter uppercase codes via vectorized regex `str.extract(r"^([A-Z]{3})\b")` and flag unconvertible rows (`18` rows) with `salary_usd_annual = NaN`, `review_flag = True`, `review_reason = "unknown_currency"`.
 
 ```python
 currency_code = cur_raw.str.extract(r"^([A-Z]{3})\b", expand=False).astype("string")
@@ -189,10 +191,10 @@ freq_factor = freq_factor.mask(annual_default_mask, 1.0)
 
 ---
 
-### Fix 10 — Recovering `10,037` Missing USD Salaries via World Bank Official FX
-- **Problem:** In Stack Overflow's 2024 export (and smaller pockets of 2019/2022/2023/2025), **`9,918` respondents** reported valid local `CompTotal` + `Currency`, yet Stack Overflow's export left `ConvertedCompYearly` blank (`NaN`).
+### Fix 10 — Recovering `9,875` Missing USD Salaries via World Bank Official FX
+- **Problem:** In Stack Overflow's 2024 export (and smaller pockets of 2019/2022/2023/2025), **`9,760` respondents** reported valid local `CompTotal` + `Currency`, yet Stack Overflow's export left `ConvertedCompYearly` blank (`NaN`).
 - **Impact If Uncleaned:** Dropping or ignoring those rows discards ~30% of 2024 compensation coverage.
-- **Fix (`pipeline/reference.py` + `pipeline/steps.py`):** Build a complete `(currency_code, year) → lcu_per_usd` lookup from World Bank `PA.NUS.FCRF` (including `EMU` for `EUR` and carry-forward into `2026`), compute `(comp_total * freq_factor) / lcu_per_usd`, and track `recovered_fx_salary = True` (**`10,037` salaries recovered** across the corpus).
+- **Fix (`pipeline/reference.py` + `pipeline/steps.py`):** Build a complete `(currency_code, year) → lcu_per_usd` lookup from World Bank `PA.NUS.FCRF` (including `EMU` for `EUR`, with rates carried forward at most 3 years, see Fix 19), compute `(comp_total * freq_factor) / lcu_per_usd`, and track `recovered_fx_salary = True` (**`9,875` salaries recovered** across the corpus).
 
 ```python
 can_convert_fx = (comp_total > 0.0) & freq_factor.notna() & (lcu_per_usd > 0.0)
@@ -206,7 +208,7 @@ fx_usd = np.where(can_convert_fx, (comp_total * freq_factor) / lcu_per_usd, np.n
 - **Nuance — Why `NaN + review_flag` instead of `0` or dropping the row:**
   - Filling invalid pay with `0` drags down every mean, median, and IQR.
   - Deleting the entire row removes valid answers for **programming languages, job roles, education, and remote work**.
-  - Instead, out-of-bounds compensation (`< $1,000/yr`: `6,758` rows; `> $1,000,000/yr`: `4,107` rows) sets `salary_usd_annual = NaN`, `review_flag = True`, and records `salary_below_floor` / `salary_above_ceiling` while keeping the respondent's non-salary attributes intact.
+  - Instead, out-of-bounds compensation (`< $1,000/yr`: `6,743` rows; `> $1,000,000/yr`: `4,107` rows) sets `salary_usd_annual = NaN`, `review_flag = True`, and records `salary_below_floor` / `salary_above_ceiling` while keeping the respondent's non-salary attributes intact.
 - **Fix (`pipeline/steps.py`, `CompensationNormalizer`):**
 
 ```python
@@ -250,9 +252,11 @@ plausible = (raw_ratio >= PPP_PRICE_RATIO_MIN) & (raw_ratio <= PPP_PRICE_RATIO_M
 macro["ppp_price_ratio"] = np.where(plausible, raw_ratio, np.nan)
 ```
 
-- **The same pegs also corrupt nominal USD pay.** Iran's official rate stayed at `42,000` rials in every year, while Stack Overflow's 2026 edition converted at about `1,375,000`. Trusting the official rate reported a 2026 Iranian median of `$52,714`, against `$6,780` after the fix. Cuba was inflated `31×`.
+  A rejected year stays missing. It does not inherit an older ratio through the carry-forward of Fix 16, which would let Iran's rejected `2023` ratio return as the `2022` one; `CountryMacroJoiner` marks rejected years so the forward fill stops there.
+
+- **The same pegs also corrupt nominal USD pay.** Iran's official rate stayed at `42,000` rials in every year, while Stack Overflow's 2026 edition converted at about `1,375,000`. Trusting the official rate inflated Iranian rial salaries about `33×`: the 2026 Iranian median read `$52,714` before this fix.
 - **Detection without hardcoding countries:** Stack Overflow converts each currency at a single rate per edition, so the median of `local pay / ConvertedCompYearly` recovers that rate. If it is at least `1.5×` weaker than the official rate (`STALE_PEG_DIVERGENCE_RATIO`), the survey rate is used. The check is one-sided because the opposite gap (Argentina or Türkiye in 2021) is normal depreciation between the survey date and the annual average.
-- **Scope:** `221` rows: `219` in `CUP`, `IRR`, `MMK`, `ETB`, `BOB`, `SYP`, plus `2` `HRK` rows from 2023 whose official series had already switched to EUR. The multiplier is stored per row as `fx_peg_adjustment` (`1.0` = official rate kept).
+- **Scope:** `133` rows: `131` in `IRR`, `MMK`, `ETB`, `BOB`, `SYP`, plus `2` `HRK` rows from 2023 whose official series had already switched to EUR. The multiplier is stored per row as `fx_peg_adjustment` (`1.0` = official rate kept).
 - **Nuance — PPP pay must not move:** `salary_usd / ppp_price_ratio` equals `local pay / PPP factor` because the FX rate cancels out. Correcting only the USD side would break that, so `CountryMacroJoiner` undoes the multiplier before dividing. Euro entrants are exempt because Fix 12 already puts their ratio in EUR.
 - **Known limit:** where the survey itself used the official rate (Iran `2019–2025`), no market rate exists in our sources, so those nominal figures are still likely too high.
 - **Fix B — nominal USD (`pipeline/steps.py`, `CompensationNormalizer`):**
@@ -318,7 +322,38 @@ merged = df.merge(
 
 ---
 
+### Fix 17 — Yearly Pay Marked as Monthly, and Monthly Pay Typed as Yearly (`6,947` Rows)
+- **Problem:** In `2019–2022` many respondents typed their yearly salary but ticked `"Monthly"`, so `£40,000` became `£480,000`. Since `2023` the survey asks only for yearly pay, and some respondents still type one month.
+- **How we know:** Among `"Monthly"` answers, `6.9%` land at `5–30×` the country median, against `0.9%` of `"Yearly"` answers, and they form a separate peak near `12×`. Since `2023` a mirrored peak appears near `1/12×`.
+- **Impact If Uncleaned:** Ukraine's 2026 median read `$19,190` instead of `$34,541`; the UK's 2022 median read `$80,118` instead of `$73,955`. Every salary here is inside the `$1k–$1M` bounds, so Fix 11 cannot see it.
+- **Rule (`_ambiguous_pay_period`):** compared with the respondent's country median (at least 30 salaries), flag a monthly or weekly answer above `5×` whose typed amount already looks like a normal yearly salary (`0.4–2.5×`), and a `2023+` answer whose amount times 12 looks normal (`0.5–1.5×`).
+- **Nuance — flag, do not correct:** Dividing or multiplying by 12 would be a guess. The same test also matches about `0.4%` of answers where the period was asked and the low salary is real, so the value becomes `NaN` with `ambiguous_pay_period` and the respondent's other answers stay.
+
+```python
+yearly_as_shorter = (reported_factor > 1.0) & (ratio > 5.0) & (ratio / reported_factor).between(0.4, 2.5)
+monthly_as_yearly = (survey_year >= 2023) & reported_factor.isna() & (ratio * 12.0).between(0.5, 1.5)
+```
+
+---
+
+### Fix 18 — Professional Experience Longer Than the Respondent's Age Allows (`507` Rows)
+- **Problem:** Some answers contradict each other, such as `23` professional years at age `27`, or `15` years for `"Under 18 years old"`. `Age` is a number in `2019–2020` and a text band from `2021`.
+- **Fix (`ProfileNormalizer`):** Extract the oldest age each answer allows, and set `years_pro` to `NaN` with `experience_exceeds_age` when the career would have started before age `10`. `"65 years or older"` has no upper limit and is never flagged.
+
+---
+
+### Fix 19 — Exchange-Rate Series That Ended Decades Ago (`CUP` 1974, `TMT` 2001)
+- **Problem:** World Bank `PA.NUS.FCRF` stops early for some economies: Cuba's last rate is from `1974` and Turkmenistan's from `2001`. An unlimited forward fill applied those rates to `2019–2026` salaries.
+- **Impact If Uncleaned:** Cuban peso salaries were inflated about `31×`, and every Turkmen manat salary fell below the `$1,000` floor.
+- **Fix (`build_currency_fx_table`):** carry a rate forward at most `3` years and never backward. Without a valid rate, the survey's own USD value is used; without that either, the row is flagged `unknown_currency`.
+
+```python
+filled = rates.reindex(full_index).groupby(level="currency_code").ffill(limit=MAX_MACRO_CARRY_FORWARD_YEARS).dropna()
+```
+
+---
+
 ## 4. Dual-Storage Architecture & Columnar Pushdown
 
-1. **Cleaned Analytical Corpus (`clean_responses.parquet`, `9.89 MB`):** Written atomically with Zstd compression by `ParquetAnalyticsStore.write_clean_responses`. Every interactive API query runs through `ParquetAnalyticsStore.query_columns`, which uses Polars lazy scans (`pl.scan_parquet(...).filter(...).select(...).collect()`) to push both row predicates (year range, country ISO, role/language exact `;token;` boundary filters, experience, education, work mode) and column projection directly to the Parquet reader—loading only the required columns and matching rows before executing vectorized Pandas/NumPy aggregations in `RankingService` and `AnalyticsService`.
+1. **Cleaned Analytical Corpus (`clean_responses.parquet`, `9.84 MB`):** Written atomically with Zstd compression by `ParquetAnalyticsStore.write_clean_responses`. Every interactive API query runs through `ParquetAnalyticsStore.query_columns`, which uses Polars lazy scans (`pl.scan_parquet(...).filter(...).select(...).collect()`) to push both row predicates (year range, country ISO, role/language exact `;token;` boundary filters, experience, education, work mode) and column projection directly to the Parquet reader—loading only the required columns and matching rows before executing vectorized Pandas/NumPy aggregations in `RankingService` and `AnalyticsService`.
 2. **Relational Database & Governance Ledger (`gradatlas.duckdb`):** Stores `clean_responses` (all `511,309` cleaned survey rows), `audit_runs`, `quarantine_rows` (primary key `(run_id, row_num)`), and `country_indicators` (primary key `(country_iso, year)`) inside one atomic transaction using bulk DataFrame inserts and parameterized `read_parquet(?)`. After every write, `DuckDBRepository.verify_parquet_parity` verifies that both `read_parquet(?)` and the `clean_responses` table in DuckDB match `kept_rows` (`511,309 == 511,309`).

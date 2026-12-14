@@ -1,6 +1,7 @@
 """Integration and invariant tests for the polymorphic CleaningStep ETL pipeline."""
 
 import math
+import zipfile
 
 import numpy as np
 import pandas as pd
@@ -8,6 +9,7 @@ import pytest
 
 from domain.contracts import PipelineContext
 from domain.errors import PipelineIntegrityError
+from pipeline.reference import build_currency_fx_table
 from pipeline.steps import (
     CompensationNormalizer,
     CountryMacroJoiner,
@@ -287,3 +289,102 @@ def test_profile_normalizer_keeps_unspecified_degrees_missing() -> None:
 
     actual = [None if pd.isna(value) else value for value in context.frame["ed_level"]]
     assert actual == list(degrees.values())
+
+
+def test_ambiguous_pay_periods_are_flagged_instead_of_guessed() -> None:
+    def rows(year: int, freq: str | None, amounts: list[float], prefix: str) -> list[dict[str, object]]:
+        return [
+            {
+                "survey_year": year,
+                "ResponseId": f"{prefix}{i}",
+                "Country": "Germany",
+                "Currency": "EUR\tEuropean Euro",
+                "CompTotal": amount,
+                "CompFreq": freq,
+            }
+            for i, amount in enumerate(amounts)
+        ]
+
+    raw = pd.DataFrame(
+        rows(2021, "Yearly", [60_000.0] * 40, "typical")
+        + rows(2021, "Monthly", [60_000.0, 5_000.0], "monthly")
+        + rows(2021, "Yearly", [5_000.0, 400_000.0], "yearly")
+        + rows(2024, None, [5_000.0, 25_000.0], "asked_yearly")
+    )
+    context = PipelineContext(
+        run_id="period-test",
+        frame=raw,
+        country_indicators=pd.DataFrame(),
+        currency_fx=pd.DataFrame(
+            [{"currency_code": "EUR", "year": year, "lcu_per_usd": 1.0} for year in (2021, 2024)]
+        ),
+    )
+    SchemaUnifier().apply(context)
+    CompensationNormalizer().apply(context)
+    frame = context.frame.set_index("response_id")
+
+    flagged = frame.index[frame["review_reason"].fillna("") == "ambiguous_pay_period"].tolist()
+    assert flagged == ["monthly0", "asked_yearly0"]
+    assert frame.loc[flagged, "salary_usd_annual"].isna().all()
+    # A real monthly salary, a low yearly one when the period was asked, and a real high earner all stay.
+    kept = frame.loc[["monthly1", "yearly0", "yearly1", "asked_yearly1"], "salary_usd_annual"]
+    assert kept.tolist() == [60_000.0, 5_000.0, 400_000.0, 25_000.0]
+
+
+def test_experience_longer_than_age_allows_is_flagged() -> None:
+    context = make_context(
+        pd.DataFrame(
+            {
+                "survey_year": [2019, 2024, 2024, 2024, 2024],
+                "YearsCodePro": ["23", "15", "5", "45", "20"],
+                "Age": ["27.0", "Under 18 years old", "18-24 years old", "65 years or older", None],
+            }
+        )
+    )
+    SchemaUnifier().apply(context)
+    ProfileNormalizer().apply(context)
+
+    assert context.frame["years_pro"].isna().tolist() == [True, True, False, False, False]
+    assert context.frame["review_reason"].iloc[0] == "experience_exceeds_age"
+
+
+def test_rejected_ppp_ratio_does_not_inherit_an_older_year() -> None:
+    macro = pd.DataFrame(
+        {
+            "country_iso": ["IRN"] * 2 + ["DEU"],
+            "year": [2022, 2023, 2022],
+            "ppp_factor": [71_000.0, 94_000.0, 0.72],
+            "fx_rate": [42_000.0, 42_000.0, 0.90],
+            "ppp_price_ratio": [1.70, np.nan, 0.80],
+            "happiness_score": [4.9, 4.9, 6.8],
+        }
+    )
+    frame = pd.DataFrame(
+        {
+            "survey_year": [2022, 2023, 2024, 2024],
+            "response_id": ["valid", "rejected", "after_rejected", "unpublished"],
+            "country_raw": ["Iran", "Iran", "Iran", "Germany"],
+            "salary_usd_annual": 10_000.0,
+        }
+    )
+    context = PipelineContext(
+        run_id="reject-test", frame=frame, country_indicators=macro, currency_fx=pd.DataFrame()
+    )
+    CountryMacroJoiner().apply(context)
+    by_id = context.frame.set_index("response_id")
+
+    assert by_id.loc["valid", "ppp_price_ratio"] == 1.70
+    assert by_id.loc[["rejected", "after_rejected"], ["ppp_price_ratio", "ppp_source_year"]].isna().all(axis=None)
+    assert by_id.loc["unpublished", "ppp_source_year"] == 2022
+
+
+def test_expired_exchange_rates_are_not_carried_forward(tmp_path) -> None:
+    header = "Country Name,Country Code,Indicator Name,Indicator Code,1974,2022\n"
+    body = "Cuba,CUB,x,x,0.82,\nGermany,DEU,x,x,,\nEuro area,EMU,x,x,,0.95\n"
+    path = tmp_path / "fx.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("API_fx.csv", "Data Source\n\n\n\n" + header + body)
+    table = build_currency_fx_table(path)
+
+    assert table.loc[table["currency_code"] == "CUP", "year"].max() == 1977
+    assert table.loc[table["currency_code"] == "EUR", "year"].tolist() == [2022, 2023, 2024, 2025]
