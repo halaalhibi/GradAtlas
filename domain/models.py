@@ -56,13 +56,17 @@ _CANONICAL_ROLE_BY_CASEFOLD: dict[str, str] = {
 _MAX_MIN_SAMPLE_SIZE: int = 10_000
 
 
+_MAX_FILTER_TOKENS: int = 50
+_MAX_TOKEN_LENGTH: int = 100
+
+
 def _normalize_string_tuple(
     values: tuple[str, ...] | list[str],
     field_name: str,
     *,
     canonical_lookup: dict[str, str] | None = None,
 ) -> tuple[str, ...]:
-    """Strip, drop blanks, optionally snap to canonical casing, and deduplicate preserving order."""
+    """Strip, drop blanks, guard against delimiter injection, snap casing, and deduplicate."""
     if isinstance(values, (str, bytes)):
         raise ValidationError(f"{field_name} must be a tuple or list of strings, not a bare string.")
     try:
@@ -74,13 +78,26 @@ def _normalize_string_tuple(
     for item in items:
         if not isinstance(item, str):
             raise ValidationError(f"Every entry in {field_name} must be a string.")
+        if "\x00" in item or ";" in item:
+            raise ValidationError(
+                f"Entries in {field_name} cannot contain ';' or null characters (pass multiple parameters instead)."
+            )
         token = item.strip()
         if not token:
             continue
+        if len(token) > _MAX_TOKEN_LENGTH:
+            raise ValidationError(
+                f"Entries in {field_name} cannot exceed {_MAX_TOKEN_LENGTH} characters."
+            )
         if canonical_lookup is not None:
             token = canonical_lookup.get(token.casefold(), token)
         cleaned.append(token)
-    return tuple(dict.fromkeys(cleaned))
+    unique = tuple(dict.fromkeys(cleaned))
+    if len(unique) > _MAX_FILTER_TOKENS:
+        raise ValidationError(
+            f"{field_name} cannot contain more than {_MAX_FILTER_TOKENS} distinct values."
+        )
+    return unique
 
 
 def _normalize_optional_choice(
