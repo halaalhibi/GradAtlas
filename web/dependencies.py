@@ -1,10 +1,12 @@
 """FastAPI dependency injection container and shared URL query-parameter parsers."""
 
 from dataclasses import dataclass
+from urllib.parse import urlsplit
+
 from fastapi import Query, Request
 
 from config import AppConfig, DEFAULT_MIN_SAMPLE_SIZE, SURVEY_YEARS
-from domain.errors import GradAtlasError
+from domain.errors import ForbiddenError, GradAtlasError
 from domain.models import MatchMode, PayMode, ProfileQuery, RankingWeights
 from services.analytics_service import AnalyticsService
 from services.audit_service import AuditService
@@ -52,6 +54,13 @@ def get_container(request: Request) -> ServiceContainer:
             "The application services are not initialised. Start the app with create_app()."
         )
     return container
+
+
+def require_same_origin(request: Request) -> None:
+    """Reject state-changing requests that a browser sends on behalf of another website."""
+    origin = request.headers.get("origin")
+    if origin is not None and urlsplit(origin).netloc != request.headers.get("host"):
+        raise ForbiddenError("Cross-site requests are not allowed.")
 
 
 def parse_profile_query(

@@ -5,6 +5,7 @@ from contextlib import contextmanager
 import json
 from dataclasses import asdict
 from pathlib import Path
+import time
 
 import duckdb
 import pandas as pd
@@ -12,6 +13,18 @@ import pandas as pd
 from domain.contracts import MetadataRepository
 from domain.errors import StorageError
 from domain.models import AuditRunSummary, QuarantineRecord, YearAuditMetrics
+
+
+# audit_runs columns holding lists or dicts, stored as JSON text.
+_JSON_COLUMNS: tuple[str, ...] = (
+    "survey_years",
+    "unmatched_countries",
+    "review_reasons",
+    "quarantine_reasons",
+    "per_year",
+)
+_LOCK_WAIT_SECONDS: float = 15.0
+_LOCK_RETRY_SECONDS: float = 0.1
 
 
 class DuckDBRepository(MetadataRepository):
@@ -22,16 +35,28 @@ class DuckDBRepository(MetadataRepository):
         self.db_path = Path(db_path)
         self.parquet_path = parquet_path
 
+    def _open(self) -> duckdb.DuckDBPyConnection:
+        """Open the database, waiting while another process (e.g. the CLI beside the server) holds it."""
+        deadline = time.monotonic() + _LOCK_WAIT_SECONDS
+        while True:
+            try:
+                return duckdb.connect(str(self.db_path))
+            except duckdb.Error as exc:
+                if "lock" not in str(exc).lower():
+                    raise StorageError(
+                        f"Cannot open database {self.db_path}: {exc} "
+                        "If the file is corrupt, delete it and run `ingest` again."
+                    ) from exc
+                if time.monotonic() >= deadline:
+                    raise StorageError(
+                        f"Database {self.db_path} is in use by another process. Try again in a moment."
+                    ) from exc
+            time.sleep(_LOCK_RETRY_SECONDS)
+
     @contextmanager
     def _connect(self) -> Iterator[duckdb.DuckDBPyConnection]:
         """Open a short-lived connection, translating DuckDB failures into StorageError."""
-        try:
-            con = duckdb.connect(str(self.db_path))
-        except duckdb.Error as exc:
-            raise StorageError(
-                f"Cannot open database {self.db_path}: {exc} "
-                "If the file is corrupt, delete it and run `ingest` again."
-            ) from exc
+        con = self._open()
         try:
             yield con
         except duckdb.Error as exc:
@@ -98,13 +123,7 @@ class DuckDBRepository(MetadataRepository):
 
         # Lists and dicts are serialized as JSON text columns.
         data = asdict(summary)
-        for key in (
-            "survey_years",
-            "unmatched_countries",
-            "review_reasons",
-            "quarantine_reasons",
-            "per_year",
-        ):
+        for key in _JSON_COLUMNS:
             data[key] = json.dumps(data[key])
 
         q_df = (
@@ -177,18 +196,16 @@ class DuckDBRepository(MetadataRepository):
             return []
         self.initialize_schema()
         with self._connect() as con:
-            rows = con.execute(
-                "SELECT * FROM audit_runs ORDER BY ran_at DESC LIMIT ?", [limit]
-            ).fetchall()
+            cursor = con.execute("SELECT * FROM audit_runs ORDER BY ran_at DESC LIMIT ?", [limit])
+            names = [column[0] for column in cursor.description]
+            rows = cursor.fetchall()
 
-        runs = []
+        runs: list[AuditRunSummary] = []
         for row in rows:
-            row = list(row)
-            # columns 2, 11, 12, 13, 14 were saved as JSON text
-            for i in [2, 11, 12, 13, 14]:
-                row[i] = json.loads(row[i])
-            row[14] = [YearAuditMetrics(**y) for y in row[14]]
-            runs.append(AuditRunSummary(*row))
+            record = dict(zip(names, row, strict=True))
+            record |= {name: json.loads(record[name]) for name in _JSON_COLUMNS}
+            record["per_year"] = [YearAuditMetrics(**year) for year in record["per_year"]]
+            runs.append(AuditRunSummary(**record))
         return runs
 
     def query_quarantine_rows(
@@ -253,7 +270,7 @@ class DuckDBRepository(MetadataRepository):
             names = [c[0] for c in cursor.description]
             rows = cursor.fetchall()
 
-        return [dict(zip(names, row)) for row in rows]
+        return [dict(zip(names, row, strict=True)) for row in rows]
 
     def verify_parquet_parity(self, expected_rows: int) -> bool:
         """Verify via DuckDB `read_parquet` and `clean_responses` that both stores equal `expected_rows`."""

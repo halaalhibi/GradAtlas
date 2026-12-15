@@ -45,6 +45,13 @@ class DatasetNotReadyError(GradAtlasError):
     error_code = "dataset_not_ready"
 
 
+class ForbiddenError(GradAtlasError):
+    """Raised when a web request may not trigger a state-changing operation."""
+
+    status_code = 403
+    error_code = "forbidden"
+
+
 class IngestionInProgressError(GradAtlasError):
     """Raised when an ingestion is requested while another one is still running."""
 

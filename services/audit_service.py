@@ -104,7 +104,6 @@ class AuditService:
         latest = self.repo.get_latest_audit_run()
         return {
             "raw": {
-                "directory": str(self.config.raw_data_dir),
                 "files": raw_files,
                 "missing": missing,
                 "all_present": not missing,

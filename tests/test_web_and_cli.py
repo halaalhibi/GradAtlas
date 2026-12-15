@@ -1,10 +1,11 @@
 """End-to-end tests for FastAPI HTML views, API endpoints, errors, and CLI."""
 
+import duckdb
 from fastapi.testclient import TestClient
 import pytest
 
 from config import AppConfig, MACRO_ASSETS, STACKOVERFLOW_ASSETS
-from domain.errors import DataFetchError
+from domain.errors import DataFetchError, IngestionInProgressError, StorageError
 from pipeline import fetcher
 from web.app import create_app
 import cli
@@ -132,12 +133,55 @@ def test_error_and_setup_pages_still_load_the_header_controls(api_client, tmp_pa
         assert "initChrome()" in response.text
 
 
-def test_second_ingestion_is_refused_while_one_is_running(api_client) -> None:
-    audit = api_client.app.state.container.audit
-    with audit._ingestion_lock:
-        response = api_client.post("/api/v1/admin/ingest?fetch_missing=false")
-    assert response.status_code == 409
-    assert response.json()["error"]["code"] == "ingestion_in_progress"
+def test_second_ingestion_is_refused_while_one_is_running(ingested_container) -> None:
+    audit = ingested_container.audit
+    with audit._ingestion_lock, pytest.raises(IngestionInProgressError):
+        audit.run_full_ingestion()
+
+
+def test_web_ingestion_only_initializes_and_never_accepts_other_sites(api_client, tmp_path) -> None:
+    url = "/api/v1/admin/ingest?fetch_missing=false"
+    assert api_client.post(url).status_code == 403
+
+    fresh_client = TestClient(create_app(AppConfig.for_data_dir(tmp_path / "fresh")))
+    assert fresh_client.post(url, headers={"Origin": "https://evil.example"}).status_code == 403
+    assert fresh_client.post(url, headers={"Origin": "null"}).status_code == 403
+    same_site = fresh_client.post(url, headers={"Origin": "http://testserver"})
+    assert same_site.json()["error"]["code"] == "dataset_not_ready"
+
+
+def test_responses_carry_security_headers_and_hide_server_paths(api_client, tmp_path) -> None:
+    for path in ["/", "/api/v1/status", "/missing", "/static/js/state.js"]:
+        headers = api_client.get(path).headers
+        assert headers["x-content-type-options"] == "nosniff"
+        assert "frame-ancestors 'none'" in headers["content-security-policy"]
+    assert api_client.head("/").status_code == 200
+
+    empty_client = TestClient(create_app(AppConfig.for_data_dir(tmp_path / "empty")))
+    for path in ["/api/v1/status", "/api/v1/rankings"]:
+        assert str(tmp_path) not in empty_client.get(path).text
+
+
+def test_database_waits_for_another_process_instead_of_failing(ingested_container, monkeypatch) -> None:
+    real_connect = duckdb.connect
+    attempts: list[str] = []
+
+    def busy_then_free(path: str) -> duckdb.DuckDBPyConnection:
+        attempts.append(path)
+        if len(attempts) < 3:
+            raise duckdb.IOException("Could not set lock on file: Conflicting lock is held")
+        return real_connect(path)
+
+    monkeypatch.setattr(duckdb, "connect", busy_then_free)
+    assert ingested_container.repo.get_latest_audit_run() is not None
+
+    def always_busy(path: str) -> None:
+        raise duckdb.IOException("Could not set lock on file: Conflicting lock is held")
+
+    monkeypatch.setattr(duckdb, "connect", always_busy)
+    monkeypatch.setattr("storage.duckdb_repo._LOCK_WAIT_SECONDS", 0.2)
+    with pytest.raises(StorageError, match="in use by another process"):
+        ingested_container.repo.get_latest_audit_run()
 
 
 def test_interrupting_fetch_stops_the_remaining_downloads(tmp_path, monkeypatch) -> None:

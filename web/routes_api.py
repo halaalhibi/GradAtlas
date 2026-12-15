@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
 
+from domain.errors import ForbiddenError
 from domain.models import ProfileQuery, RankingWeights
 from services.audit_service import MAX_QUARANTINE_OFFSET
 from web.dependencies import (
@@ -10,6 +11,7 @@ from web.dependencies import (
     get_container,
     parse_profile_query,
     parse_ranking_weights,
+    require_same_origin,
 )
 
 api_router = APIRouter(prefix="/api/v1", tags=["api"])
@@ -169,11 +171,13 @@ def get_quarantine_rows(
     )
 
 
-@api_router.post("/admin/ingest")
+@api_router.post("/admin/ingest", dependencies=[Depends(require_same_origin)])
 def trigger_ingest(
     fetch_missing: bool = Query(default=True),
     container: ServiceContainer = Depends(get_container),
 ) -> dict[str, object]:
-    """Trigger dataset fetch and ETL ingestion when initializing a fresh local workspace."""
+    """Fetch and ingest once to initialize a fresh workspace; later rebuilds go through the CLI."""
+    if container.audit.get_system_status()["ready"]:
+        raise ForbiddenError("The dataset is already built. Run `python cli.py ingest` to rebuild it.")
     summary = container.audit.run_full_ingestion(fetch_missing=fetch_missing)
     return {"status": "completed", "run": summary}

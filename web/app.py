@@ -8,12 +8,29 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.base import RequestResponseEndpoint
 
 from config import AppConfig, SURVEY_YEARS
 from domain.errors import GradAtlasError
 from web.dependencies import build_container
 from web.routes_api import api_router
 from web.routes_pages import pages_router
+
+
+# Inline scripts and styles in the templates need 'unsafe-inline'; everything else is limited to this origin.
+_CONTENT_SECURITY_POLICY = "; ".join(
+    (
+        "default-src 'self'",
+        "script-src 'self' 'unsafe-inline'",
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+        "font-src 'self' https://fonts.gstatic.com",
+        "img-src 'self' data:",
+        "object-src 'none'",
+        "base-uri 'none'",
+        "form-action 'self'",
+        "frame-ancestors 'none'",
+    )
+)
 
 
 class RevalidatedStaticFiles(StaticFiles):
@@ -88,8 +105,26 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     app.include_router(pages_router)
     app.include_router(api_router)
 
+    @app.middleware("http")
+    async def add_security_headers(request: Request, call_next: RequestResponseEndpoint) -> Response:
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "same-origin"
+        if request.url.path != app.docs_url:  # Swagger UI loads its assets from a CDN.
+            response.headers["Content-Security-Policy"] = _CONTENT_SECURITY_POLICY
+        return response
+
+    # Error messages name files for CLI users; web clients must not learn where the server keeps them.
+    private_paths = (
+        str(effective_config.processed_data_dir),
+        str(effective_config.raw_data_dir),
+    )
+
     @app.exception_handler(GradAtlasError)
     def handle_domain_error(request: Request, exc: GradAtlasError) -> Response:
+        for private_path in private_paths:
+            exc.message = exc.message.replace(private_path, "data")
         if _is_api_request(request):
             return JSONResponse(status_code=exc.status_code, content=exc.to_payload())
         title = "That link lost its way" if exc.status_code == 422 else "We could not complete that request"

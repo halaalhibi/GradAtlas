@@ -89,7 +89,7 @@ GradAtlas/
 ├── README.md                            # Project overview, setup instructions, and repository map
 ├── domain/                              # Core data models, error types, and abstract interfaces
 │   ├── __init__.py                      # Package initializer
-│   ├── errors.py                        # Structured GradAtlasError hierarchy (404/409/422/502/503/500)
+│   ├── errors.py                        # Structured GradAtlasError hierarchy (403/404/409/422/502/503/500)
 │   ├── models.py                        # Validated ProfileQuery, RankingWeights, and analytical DTOs
 │   └── contracts.py                     # ABCs: CleaningStep, MetadataRepository, AnalyticsStore
 ├── pipeline/                            # Auditable ETL ingestion & vectorized Pandas cleaning

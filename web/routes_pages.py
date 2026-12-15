@@ -5,7 +5,7 @@ from fastapi.responses import Response
 
 from web.dependencies import ServiceContainer, get_container
 
-pages_router = APIRouter(tags=["pages"])
+pages_router = APIRouter(include_in_schema=False)
 
 
 def _render_view(request: Request, container: ServiceContainer, view: str) -> Response:
@@ -17,7 +17,7 @@ def _render_view(request: Request, container: ServiceContainer, view: str) -> Re
     )
 
 
-@pages_router.get("/")
+@pages_router.api_route("/", methods=["GET", "HEAD"])
 def render_ranker_page(
     request: Request,
     container: ServiceContainer = Depends(get_container),
@@ -26,7 +26,7 @@ def render_ranker_page(
     return _render_view(request, container, "ranker")
 
 
-@pages_router.get("/compare")
+@pages_router.api_route("/compare", methods=["GET", "HEAD"])
 def render_compare_page(
     request: Request,
     container: ServiceContainer = Depends(get_container),
@@ -35,7 +35,7 @@ def render_compare_page(
     return _render_view(request, container, "compare")
 
 
-@pages_router.get("/trends")
+@pages_router.api_route("/trends", methods=["GET", "HEAD"])
 def render_trends_page(
     request: Request,
     container: ServiceContainer = Depends(get_container),
@@ -44,7 +44,7 @@ def render_trends_page(
     return _render_view(request, container, "trends")
 
 
-@pages_router.get("/analytics")
+@pages_router.api_route("/analytics", methods=["GET", "HEAD"])
 def render_analytics_page(
     request: Request,
     container: ServiceContainer = Depends(get_container),
@@ -53,7 +53,7 @@ def render_analytics_page(
     return _render_view(request, container, "analytics")
 
 
-@pages_router.get("/audit")
+@pages_router.api_route("/audit", methods=["GET", "HEAD"])
 def render_audit_page(
     request: Request,
     container: ServiceContainer = Depends(get_container),
