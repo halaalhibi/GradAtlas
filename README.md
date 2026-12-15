@@ -56,6 +56,7 @@ Open `http://127.0.0.1:8000` (interactive Swagger API docs at `http://127.0.0.1:
 python cli.py audit
 python cli.py rank --role "Backend Developer" --lang Python --exp-band 0-2 --min-n 30
 python cli.py rank --pay-mode nominal --csv > rankings.csv
+python cli.py rank --exp-band 0-2 --cautious --home EGY
 pytest
 ```
 
@@ -65,7 +66,7 @@ pytest
 
 | View / Endpoint | Description |
 | :--- | :--- |
-| `/` | Personal Country Ranker, World Map, Nominal vs. PPP Reality Check, Country Career Dossier drawer, and transparent suppression panels |
+| `/` | Personal Country Ranker (optional *Be cautious* mode that scores pay on the low end of each median's 95% range, and an optional home country showing pay and happiness versus staying), World Map, Nominal vs. PPP Reality Check, Country Career Dossier drawer, and transparent suppression panels |
 | `/compare` | 2–4 Country Head-to-Head Showdown with career pay curves (IQR ribbons), role/stack shares, and remote missing-data sensitivity bounds |
 | `/trends` | 2019–2026 Historical Market Trajectory with explicit `null` coverage gaps (`2020–2021` `RemoteWork`) and year-over-year table |
 | `/analytics` | Job Role Decision Matrix, Tech Stack Quadrant, Experience × Salary Density Heatmap, Degree Payoff, and Remote Arbitrage |

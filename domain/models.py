@@ -197,6 +197,7 @@ class RankingWeights:
     demand_weight: float = 15.0
     remote_weight: float = 15.0
     pay_mode: PayMode = "ppp"
+    cautious: bool = False
 
     def __post_init__(self) -> None:
         """Validate weight ranges (0..100), non-zero sum, and pay_mode literal."""
@@ -209,6 +210,8 @@ class RankingWeights:
                 raise ValidationError(f"{attr} must be between 0 and 100 (received {raw!r}).")
             setattr(self, attr, val)
 
+        if not isinstance(self.cautious, bool):
+            raise ValidationError(f"cautious must be true or false (received {self.cautious!r}).")
         if self.pay_mode not in ("ppp", "nominal"):
             raise ValidationError(
                 f"Invalid pay_mode {self.pay_mode!r}. Expected 'ppp' or 'nominal'."
@@ -348,6 +351,7 @@ class CountryRankRow:
     ppp_source_year: int
     happiness_source_year: int
     pay_median_range: tuple[float, float] | None
+    pay_scored_usd: float
 
 
 @dataclass(frozen=True, slots=True)

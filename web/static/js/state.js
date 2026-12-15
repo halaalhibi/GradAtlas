@@ -20,6 +20,7 @@ const OPTIONS = {
   ed_level: ["bachelors", "masters", "doctoral", "non_degree", "professional"],
   work_mode: ["remote", "hybrid", "in_person"],
   pay_mode: ["ppp", "nominal"],
+  cautious: ["0", "1"],
   role_match: ["any", "all"],
   lang_match: ["any", "all"],
 };
@@ -33,7 +34,7 @@ export const DEFAULTS = Object.freeze({
   role: [], role_match: "any", lang: [], lang_match: "any",
   exp_band: "0-2", ed_level: "", work_mode: "",
   year_start: 2024, year_end: 2026, min_n: 30,
-  pay_weight: 45, qol_weight: 25, demand_weight: 15, remote_weight: 15, pay_mode: "ppp",
+  pay_weight: 45, qol_weight: 25, demand_weight: 15, remote_weight: 15, pay_mode: "ppp", cautious: "0", home: "",
   country: [],
 });
 
@@ -90,6 +91,12 @@ export function readStateFromUrl() {
   }
   if (WEIGHT_KEYS.every((k) => next[k] === 0)) errors.push("weights · at least one priority must be above 0");
 
+  if (q.has("home")) {
+    const home = q.get("home").trim().toUpperCase();
+    if (home && !/^[A-Z]{3}$/.test(home)) errors.push(`home = "${short(home)}" · must be a 3-letter country code`);
+    else next.home = home;
+  }
+
   next.role = [...new Set(q.getAll("role").map((r) => r.trim()).filter(Boolean))];
   next.lang = [...new Set(q.getAll("lang").map((l) => l.trim()).filter(Boolean))];
 
@@ -120,6 +127,8 @@ export function toParams(options = {}) {
   if (weights) {
     for (const key of WEIGHT_KEYS) if (state[key] !== DEFAULTS[key]) q.set(key, state[key]);
     if (state.pay_mode !== DEFAULTS.pay_mode) q.set("pay_mode", state.pay_mode);
+    if (state.cautious !== DEFAULTS.cautious) q.set("cautious", state.cautious);
+    if (state.home) q.set("home", state.home);
   }
   if (country) state.country.forEach((c) => q.append("country", c));
   return q;

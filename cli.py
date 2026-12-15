@@ -43,6 +43,12 @@ def build_parser() -> argparse.ArgumentParser:
     rank.add_argument("--year-end", type=int, default=2026)
     rank.add_argument("--min-n", type=int, default=30)
     rank.add_argument("--pay-mode", choices=["ppp", "nominal"], default="ppp")
+    rank.add_argument(
+        "--cautious",
+        action="store_true",
+        help="score pay on the low end of each median's 95%% range",
+    )
+    rank.add_argument("--home", help="ISO-3 code of your home country, for a stay-or-go baseline")
     rank.add_argument("--csv", action="store_true")
     return parser
 
@@ -131,12 +137,15 @@ def main(argv: list[str] | None = None) -> int:
                 year_end=args.year_end,
                 min_n=args.min_n,
             )
-            weights = RankingWeights(pay_mode=args.pay_mode)
+            weights = RankingWeights(pay_mode=args.pay_mode, cautious=args.cautious)
             ranking = build_container(config).ranking
             if args.csv:
                 print(ranking.export_rankings_csv(query, weights), end="")
             else:
-                print(json.dumps(ranking.rank_countries(query, weights), indent=2, default=to_json))
+                result = ranking.rank_countries(query, weights)
+                if args.home:
+                    result["home"] = ranking.home_baseline(args.home, query, weights)
+                print(json.dumps(result, indent=2, default=to_json))
 
     except KeyboardInterrupt:
         print("\nInterrupted.", file=sys.stderr)

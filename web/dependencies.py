@@ -97,6 +97,7 @@ def parse_ranking_weights(
     demand_weight: float = Query(default=15.0),
     remote_weight: float = Query(default=15.0),
     pay_mode: PayMode = Query(default="ppp"),
+    cautious: bool = Query(default=False),
 ) -> RankingWeights:
     """Parse and validate priority slider URL query parameters into a `RankingWeights` domain model."""
 
@@ -106,4 +107,5 @@ def parse_ranking_weights(
         demand_weight=demand_weight,
         remote_weight=remote_weight,
         pay_mode=pay_mode,
+        cautious=cautious,
     )

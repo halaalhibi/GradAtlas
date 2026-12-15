@@ -1,6 +1,8 @@
 {#
   Personal Country Ranker View (web/templates/ranker.html)
   1. Priority card (Pay, Quality of Life, Job Demand, Remote) with drag-to-order, sliders, PPP <-> Nominal toggle and student presets.
+  1c. Optional home country: KPI card, vs. home column and tooltip line comparing each country with staying.
+  1b. Small-samples toggle: score pay on the median or on the low end of its likely 95% range.
   2. Summary KPI strip (eligible countries, matching developers, measured salaries, global median and pooled mean).
   3. ECharts Country Match Score leaderboard (0 baseline, n labels, pillar + IQR tooltip, click -> Country Dossier) and world map.
   4. ECharts Nominal USD vs. PPP reality check.
@@ -32,6 +34,13 @@
         <button type="button" data-m="ppp" aria-pressed="true">PPP</button>
         <button type="button" data-m="nominal" aria-pressed="false">Nominal USD</button>
       </div>
+      <h3 style="margin:16px 0 8px">Small samples</h3>
+      <div class="row" role="group" aria-label="Small samples" id="caution">
+        <button type="button" data-c="0" aria-pressed="true" title="Score pay on each country's median salary">Trust median</button>
+        <button type="button" data-c="1" aria-pressed="false" title="Score pay on the low end of the median's likely range, so countries with few answers cannot rank high by luck">Be cautious</button>
+      </div>
+      <h3 style="margin:16px 0 8px">Compare with staying home</h3>
+      <select id="home" aria-label="Home country"><option value="">No home country</option></select>
     </div>
     <div>
       <h2>1 · Country Match Score Leaderboard</h2>
@@ -69,6 +78,7 @@
         <th class="n sortable" data-k="happy">Happiness</th>
         <th class="n sortable" data-k="remote">Remote %</th>
         <th class="n sortable" data-k="n">Measured n</th>
+        <th class="n sortable" data-k="vs" id="th-home" hidden>vs. home</th>
       </tr></thead>
       <tbody id="rrows"></tbody>
     </table>

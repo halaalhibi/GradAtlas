@@ -201,6 +201,10 @@ class RankingService:
                 continue
 
             pay_raw = sal.median_ppp_usd if weights.pay_mode == "ppp" else sal.median_usd
+            pay_range = pay_ranges.get(iso_str)
+            # Cautious mode scores the low end of the median's 95% range, so thin samples cannot win by luck.
+            if weights.cautious and pay_range is not None:
+                pay_raw = pay_range[0]
             eligible_records.append(
                 {
                     "country_iso": iso_str,
@@ -216,7 +220,7 @@ class RankingService:
                     "ppp_price_ratio": float(ppp_ratio),
                     "ppp_source_year": int(ppp_year),
                     "happiness_source_year": int(hap_year),
-                    "pay_median_range": pay_ranges.get(iso_str),
+                    "pay_median_range": pay_range,
                 }
             )
 
@@ -281,9 +285,45 @@ class RankingService:
                     ppp_source_year=int(rec["ppp_source_year"]),
                     happiness_source_year=int(rec["happiness_source_year"]),
                     pay_median_range=rec["pay_median_range"],
+                    pay_scored_usd=round(float(rec["pay_raw"]), 2),
                 )
             )
         return ranked
+
+    def home_baseline(
+        self,
+        home_iso: str,
+        query: ProfileQuery,
+        weights: RankingWeights,
+    ) -> dict[str, object]:
+        """Summarize staying in the home country: local pay, happiness, and pay when working fully remote."""
+        iso = validate_iso_code(home_iso)
+        pay_column = "salary_ppp_usd" if weights.pay_mode == "ppp" else "salary_usd_annual"
+        # Remote pay ignores the work-mode filter, which would otherwise hide every remote worker.
+        df = self.store.query_columns(
+            query,
+            ("survey_year", "country_name", "work_mode", pay_column, "happiness_score"),
+            country_isos=[iso],
+            include_work_mode=False,
+        )
+        local = df if query.work_mode is None else df.loc[df["work_mode"] == query.work_mode]
+        pay = local[pay_column].dropna()
+        remote_pay = df.loc[df["work_mode"] == "remote", pay_column].dropna()
+        latest = df.sort_values("survey_year", kind="mergesort")
+        names = latest["country_name"].dropna()
+        happiness = latest["happiness_score"].dropna()
+        return {
+            "country_iso": iso,
+            "country_name": str(names.iloc[-1]) if not names.empty else None,
+            "pay_mode": weights.pay_mode,
+            "median_pay": safe_float(pay.median()) if len(pay) >= query.min_n else None,
+            "n_measured": int(len(pay)),
+            "remote_median_pay": (
+                safe_float(remote_pay.median()) if len(remote_pay) >= query.min_n else None
+            ),
+            "n_remote": int(len(remote_pay)),
+            "happiness_score": safe_float(happiness.iloc[-1], digits=3) if not happiness.empty else None,
+        }
 
     def get_country_dossier(
         self,
@@ -580,6 +620,7 @@ class RankingService:
                 "remote_flexible_pct",
                 "pay_median_low",
                 "pay_median_high",
+                "pay_scored_usd",
             ]
         )
         for row in ranked_rows:
@@ -613,6 +654,7 @@ class RankingService:
                     row.ppp_source_year,
                     "" if row.remote_flexible_pct is None else row.remote_flexible_pct,
                     *(row.pay_median_range or ("", "")),
+                    row.pay_scored_usd,
                 ]
             )
         return buf.getvalue()

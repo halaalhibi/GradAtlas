@@ -37,10 +37,14 @@ def get_catalog(
 def get_rankings(
     query: ProfileQuery = Depends(parse_profile_query),
     weights: RankingWeights = Depends(parse_ranking_weights),
+    home: str | None = Query(default=None, max_length=3),
     container: ServiceContainer = Depends(get_container),
 ) -> dict[str, object]:
-    """Return 0–100 ranked eligible countries, suppressed country buckets, and provenance vintages."""
-    return container.ranking.rank_countries(query, weights)
+    """Return 0–100 ranked countries, suppressed buckets, provenance, and an optional home-country baseline."""
+    result = container.ranking.rank_countries(query, weights)
+    if home:
+        result["home"] = container.ranking.home_baseline(home, query, weights)
+    return result
 
 
 @api_router.get("/rankings/export.csv")

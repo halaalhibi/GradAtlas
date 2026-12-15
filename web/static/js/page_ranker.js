@@ -9,7 +9,7 @@
  *     global_salary: SalaryStats (optional, for the KPI strip) }
  */
 
-import { $, esc, apiGet, apiUrl, toParams, getState, writeStateToUrl, initGlobalShell, handleApiError, setProvenance, setPressed, flash } from "./state.js";
+import { $, esc, loadCatalog, apiGet, apiUrl, toParams, getState, writeStateToUrl, initGlobalShell, handleApiError, setProvenance, setPressed, flash } from "./state.js";
 import { setChart, getOrCreateChart, baseOption, setEmpty, onThemeChange, salaryOf, formatK, formatN, formatPct, formatIqr, toK, mapName, T, cat, val, leg, hbar, kAxis } from "./charts.js";
 import { openCountryDossier } from "./dossier.js";
 
@@ -139,6 +139,13 @@ function bindPriorities() {
     setPressed("paymode", "m", b.dataset.m);
     refresh();
   });
+  $("caution").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-c]");
+    if (!b) return;
+    writeStateToUrl({ cautious: b.dataset.c });
+    setPressed("caution", "c", b.dataset.c);
+    refresh();
+  });
   $("metric").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-k]");
     if (!b) return;
@@ -155,7 +162,7 @@ function bindPriorities() {
 
 function openDossier(iso) {
   const row = ranked().find((r) => r.country_iso === iso);
-  openCountryDossier(iso, row ? whyText(row) : "");
+  openCountryDossier(iso, row ? [whyText(row), homeText(row)].filter(Boolean).join(" ") : "");
 }
 
 const ranked = () => (data && (data.ranked || data.rankings || data.countries)) || [];
@@ -204,7 +211,9 @@ function drawKpi() {
     ["Matching developers", formatN(total), "after your filters"],
     ["Measured salaries", formatN(measured), total ? `${formatPct((100 * measured) / total)} gave pay` : ""],
     ["Global median", formatK(global.median), unit],
-    ["Global pooled mean", formatK(global.mean), unit + " · weighted by n"],
+    home()
+      ? [`Staying in ${homeName()}`, formatK(home().median_pay), home().median_pay ? `${unit} median · n=${formatN(home().n_measured)}` : `only ${formatN(home().n_measured)} salaries`]
+      : ["Global pooled mean", formatK(global.mean), unit + " · weighted by n"],
   ];
   $("kpi").innerHTML = cards.map(([k, v, h]) => `<div class="kc"><span>${k}</span><b>${esc(v)}</b><i>${esc(h)}</i></div>`).join("");
 }
@@ -235,11 +244,62 @@ function rangeOf(row) {
   return r && r[0] != null && r[0] !== r[1] ? ` · likely ${formatK(r[0])}–${formatK(r[1])}` : "";
 }
 
+/* ---------- Stay or go ---------- */
+
+let homeNames = {};
+const home = () => (data && data.home && data.home.country_iso === getState().home ? data.home : null);
+const homeName = () => (home() && (home().country_name || homeNames[home().country_iso])) || getState().home;
+
+/** Percent change in pay versus staying home, or null when either side has too few answers. */
+function vsHome(row) {
+  const h = home();
+  const pay = payOf(row).median;
+  return h && h.median_pay && pay != null ? Math.round((100 * pay) / h.median_pay - 100) : null;
+}
+
+const signed = (v, unit = "%") => `${v > 0 ? "+" : ""}${v}${unit}`;
+
+/** Plain sentence comparing a country with staying home, for the tooltip and the profile. */
+function homeText(row) {
+  const h = home();
+  if (!h) return "";
+  if (!h.median_pay) return `Too few salaries from ${homeName()} (${formatN(h.n_measured)}) to compare with staying.`;
+  if (row.country_iso === h.country_iso) return "This is your home country.";
+  const parts = [`Compared with staying in ${homeName()}: pay ${signed(vsHome(row))}`];
+  if (row.happiness_score != null && h.happiness_score != null) {
+    const diff = row.happiness_score - h.happiness_score;
+    parts.push(`happiness ${diff >= 0 ? "+" : "−"}${Math.abs(diff).toFixed(1)} points`);
+  }
+  let text = parts.join(", ") + ".";
+  if (h.remote_median_pay) text += ` Working fully remote from ${homeName()} pays a median ${formatK(h.remote_median_pay)} (n=${formatN(h.n_remote)}).`;
+  return text;
+}
+
+function bindHome() {
+  const select = $("home");
+  select.addEventListener("change", () => {
+    writeStateToUrl({ home: select.value });
+    refresh();
+  });
+  loadCatalog()
+    .then((cat) => {
+      homeNames = Object.fromEntries(cat.countries.map((c) => [c.iso, c.name]));
+      select.insertAdjacentHTML("beforeend", cat.countries.map((c) => `<option value="${esc(c.iso)}">${esc(c.name)}</option>`).join(""));
+      select.value = getState().home;
+    })
+    .catch(() => (select.disabled = true));
+}
+
+function cautionNote(row) {
+  if (getState().cautious !== "1" || !row.pay_median_range || row.pay_scored_usd === payOf(row).median) return "";
+  return `<br><i>Pay scored at ${formatK(row.pay_scored_usd)}, the low end of its likely range.</i>`;
+}
+
 function tooltipFor(row) {
   const s = payOf(row);
   const b = row.score_breakdown || {};
   const pillars = ["pay", "qol", "demand", "remote"].map((k) => `${SHORT[k]} ${b[k] != null ? Number(b[k]).toFixed(1) : "—"}`).join(" · ");
-  return `<b>${esc(row.country_name)}</b> ${Number(row.composite_score).toFixed(1)}/100<br>${pillars}<br>Median ${formatK(s.median)}${rangeOf(row)} · ${formatIqr(s.p25, s.p75)}<br>${esc(whyText(row))}<br>Coverage ${formatPct(s.coverage)} · n=${formatN(s.n)} · PPP ${row.ppp_source_year ?? "—"} · Happiness ${row.happiness_source_year ?? "—"}<br><i>Click to open profile</i>`;
+  return `<b>${esc(row.country_name)}</b> ${Number(row.composite_score).toFixed(1)}/100<br>${pillars}<br>Median ${formatK(s.median)}${rangeOf(row)} · ${formatIqr(s.p25, s.p75)}${cautionNote(row)}<br>${esc(whyText(row))}${home() ? "<br>" + esc(homeText(row)) : ""}<br>Coverage ${formatPct(s.coverage)} · n=${formatN(s.n)} · PPP ${row.ppp_source_year ?? "—"} · Happiness ${row.happiness_source_year ?? "—"}<br><i>Click to open profile</i>`;
 }
 
 function drawRace() {
@@ -368,7 +428,7 @@ function drawTable() {
   const rows = ranked().map((r) => ({
     iso: r.country_iso, name: r.country_name, score: r.composite_score,
     ppp: r.salary && r.salary.median_ppp_usd, usd: r.salary && r.salary.median_usd,
-    happy: r.happiness_score, remote: r.remote_flexible_pct, n: payOf(r).n, why: whyText(r),
+    happy: r.happiness_score, remote: r.remote_flexible_pct, n: payOf(r).n, why: [whyText(r), homeText(r)].filter(Boolean).join(" "), vs: vsHome(r),
   }));
   const rankOf = Object.fromEntries([...rows].sort((a, b) => b.score - a.score).map((r, i) => [r.iso, i + 1]));
   rows.sort((a, b) => {
@@ -377,8 +437,9 @@ function drawTable() {
     return sortDir * (x - y);
   });
   $("rrows").innerHTML = rows.length
-    ? rows.map((r) => `<tr class="click" data-iso="${esc(r.iso)}" tabindex="0" title="${esc(r.why)}"><td class="n">${rankOf[r.iso]}</td><td><span class="iso">${esc(r.iso)}</span>${esc(r.name)}</td><td class="n"><b>${Number(r.score).toFixed(1)}</b></td><td class="n">${formatK(r.ppp)}</td><td class="n">${formatK(r.usd)}</td><td class="n">${r.happy != null ? Number(r.happy).toFixed(1) : "—"}</td><td class="n">${formatPct(r.remote)}</td><td class="n">${formatN(r.n)}</td></tr>`).join("")
-    : '<tr><td colspan="8">No countries match these filters.</td></tr>';
+    ? rows.map((r) => `<tr class="click" data-iso="${esc(r.iso)}" tabindex="0" title="${esc(r.why)}"><td class="n">${rankOf[r.iso]}</td><td><span class="iso">${esc(r.iso)}</span>${esc(r.name)}</td><td class="n"><b>${Number(r.score).toFixed(1)}</b></td><td class="n">${formatK(r.ppp)}</td><td class="n">${formatK(r.usd)}</td><td class="n">${r.happy != null ? Number(r.happy).toFixed(1) : "—"}</td><td class="n">${formatPct(r.remote)}</td><td class="n">${formatN(r.n)}</td>${home() ? `<td class="n">${r.vs == null ? "—" : `<span class="${r.vs >= 0 ? "up" : "dn"}">${signed(r.vs)}</span>`}</td>` : ""}</tr>`).join("")
+    : `<tr><td colspan="${home() ? 9 : 8}">No countries match these filters.</td></tr>`;
+  $("th-home").hidden = !home();
   document.querySelectorAll("#rtab th.sortable").forEach((th) => {
     const on = th.dataset.k === sortKey;
     th.setAttribute("aria-sort", on ? (sortDir < 0 ? "descending" : "ascending") : "none");
@@ -439,7 +500,9 @@ export async function initRankerPage() {
   prioFromState();
   drawPrio();
   setPressed("paymode", "m", getState().pay_mode);
+  setPressed("caution", "c", getState().cautious);
   bindPriorities();
+  bindHome();
   bindTable();
   onThemeChange(() => {
     raceOrder = [];

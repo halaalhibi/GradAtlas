@@ -210,3 +210,11 @@ def test_static_files_are_revalidated_so_updates_never_mix_modules(api_client) -
     assert first.headers["cache-control"] == "no-cache"
     second = api_client.get("/static/js/state.js", headers={"If-None-Match": first.headers["etag"]})
     assert second.status_code == 304
+
+
+def test_rankings_accept_a_home_country_and_reject_malformed_ones(api_client) -> None:
+    with_home = api_client.get("/api/v1/rankings?min_n=1&home=GBR").json()
+    assert with_home["home"]["country_iso"] == "GBR"
+    assert "home" not in api_client.get("/api/v1/rankings?min_n=1").json()
+    for bad in ["GBRX", "G1R", "%3Cs%3E"]:
+        assert api_client.get(f"/api/v1/rankings?home={bad}").status_code == 422

@@ -3,7 +3,10 @@
 import duckdb
 import numpy as np
 import pandas as pd
+import pytest
 
+import cli
+from domain.errors import ValidationError
 from domain.models import ProfileQuery, RankingWeights
 from services.aggregations import compute_median_ranges
 from services.analytics_service import AnalyticsService
@@ -203,4 +206,33 @@ def test_any_is_an_explicit_no_filter_value_and_rankings_carry_a_pay_range(inges
         low, high = row.pay_median_range
         assert low <= row.salary.median_ppp_usd <= high
     header = ingested_container.ranking.export_rankings_csv(ProfileQuery(min_n=1), RankingWeights())
-    assert header.splitlines()[0].endswith("pay_median_low,pay_median_high")
+    assert "pay_median_low,pay_median_high" in header.splitlines()[0]
+
+
+def test_cautious_ranking_scores_the_low_end_of_each_range(ingested_container, capsys) -> None:
+    query = ProfileQuery(min_n=1)
+    trusting = ingested_container.ranking.rank_countries(query, RankingWeights())["ranked"]
+    cautious = ingested_container.ranking.rank_countries(query, RankingWeights(cautious=True))["ranked"]
+    for row in trusting:
+        assert row.pay_scored_usd == row.salary.median_ppp_usd
+    for row in cautious:
+        assert row.pay_scored_usd == row.pay_median_range[0] <= row.salary.median_ppp_usd
+
+    with pytest.raises(ValidationError):
+        RankingWeights(cautious="yes")
+    data_dir = str(ingested_container.config.raw_data_dir.parent)
+    assert cli.main(["--data-dir", data_dir, "rank", "--min-n", "1", "--cautious", "--csv"]) == 0
+    assert capsys.readouterr().out.splitlines()[0].endswith("pay_scored_usd")
+
+
+def test_home_baseline_respects_min_n_and_unknown_countries(ingested_container) -> None:
+    ranking = ingested_container.ranking
+    usa = ranking.home_baseline("usa", ProfileQuery(min_n=1), RankingWeights(pay_mode="nominal"))
+    assert (usa["country_iso"], usa["country_name"], usa["pay_mode"]) == ("USA", "United States", "nominal")
+    assert usa["median_pay"] == 90_000.0 and usa["n_measured"] == 6
+    assert ranking.home_baseline("USA", ProfileQuery(min_n=100), RankingWeights())["median_pay"] is None
+
+    nowhere = ranking.home_baseline("ZZZ", ProfileQuery(min_n=1), RankingWeights())
+    assert nowhere["median_pay"] is None and nowhere["n_measured"] == 0
+    with pytest.raises(ValidationError):
+        ranking.home_baseline("U$A", ProfileQuery(), RankingWeights())
