@@ -227,6 +227,31 @@ def compute_grouped_salary_stats(df: pd.DataFrame, group_col: str) -> dict[str, 
     return result
 
 
+def compute_median_ranges(
+    df: pd.DataFrame,
+    group_col: str,
+    value_col: str,
+    z: float = 1.96,
+) -> dict[str, tuple[float, float]]:
+    """Return a distribution-free 95% range for each group's median, read from order statistics."""
+    values = df.loc[df[value_col].notna() & df[group_col].notna(), [group_col, value_col]]
+    if values.empty:
+        return {}
+    values = values.sort_values([group_col, value_col], kind="mergesort")
+    grouped = values.groupby(group_col, sort=False)[value_col]
+    n = grouped.transform("size").to_numpy(dtype=np.float64)
+    position = grouped.cumcount().to_numpy()
+    half_width = z * np.sqrt(n) / 2.0
+    low_rank = np.clip(np.floor(n / 2.0 - half_width), 1, n) - 1
+    high_rank = np.clip(np.ceil(n / 2.0 + half_width), 1, n) - 1
+    lows = values.loc[position == low_rank].set_index(group_col)[value_col]
+    highs = values.loc[position == high_rank].set_index(group_col)[value_col]
+    return {
+        str(group): (safe_float(lows[group]), safe_float(highs[group]))
+        for group in lows.index
+    }
+
+
 def suppress_small_samples(stats: SalaryStats, min_n: int) -> SalaryStats:
     """Blank nominal and PPP pay figures backed by fewer than `min_n` salaries, keeping the counts."""
     hidden: dict[str, None] = {}

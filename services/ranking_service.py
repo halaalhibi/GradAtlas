@@ -24,6 +24,7 @@ from services.aggregations import (
     EDUCATION_ORDER,
     EXPERIENCE_ORDER,
     compute_grouped_salary_stats,
+    compute_median_ranges,
     compute_provenance,
     compute_remote_flexible_rates,
     compute_role_breakdown,
@@ -135,6 +136,8 @@ class RankingService:
             .last()
         )
 
+        pay_column = "salary_ppp_usd" if weights.pay_mode == "ppp" else "salary_usd_annual"
+        pay_ranges = compute_median_ranges(valid, "country_iso", pay_column)
         remote_rates = compute_remote_flexible_rates(valid, "country_iso")
         remote_n_by_iso = remote_rates["n"].to_dict()
         remote_pct_by_iso = remote_rates["pct"].to_dict()
@@ -213,6 +216,7 @@ class RankingService:
                     "ppp_price_ratio": float(ppp_ratio),
                     "ppp_source_year": int(ppp_year),
                     "happiness_source_year": int(hap_year),
+                    "pay_median_range": pay_ranges.get(iso_str),
                 }
             )
 
@@ -276,6 +280,7 @@ class RankingService:
                     ppp_price_ratio=round(float(rec["ppp_price_ratio"]), 4),
                     ppp_source_year=int(rec["ppp_source_year"]),
                     happiness_source_year=int(rec["happiness_source_year"]),
+                    pay_median_range=rec["pay_median_range"],
                 )
             )
         return ranked
@@ -573,6 +578,8 @@ class RankingService:
                 "ppp_price_ratio",
                 "ppp_source_year",
                 "remote_flexible_pct",
+                "pay_median_low",
+                "pay_median_high",
             ]
         )
         for row in ranked_rows:
@@ -605,6 +612,7 @@ class RankingService:
                     row.ppp_price_ratio,
                     row.ppp_source_year,
                     "" if row.remote_flexible_pct is None else row.remote_flexible_pct,
+                    *(row.pay_median_range or ("", "")),
                 ]
             )
         return buf.getvalue()

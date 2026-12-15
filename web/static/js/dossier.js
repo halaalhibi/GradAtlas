@@ -1,5 +1,6 @@
 /**
  * Slide-over Country Career Dossier drawer controller (web/static/js/dossier.js).
+ * The Ranker passes a one-sentence explanation of the country's ranking; other pages pass none.
  *
  * Reads GET /api/v1/countries/{iso} -> CountryDossier (domain/models.py):
  *   country_iso, country_name, ppp_price_ratio, ppp_source_year, happiness_score, happiness_source_year,
@@ -73,7 +74,7 @@ function renderText(d) {
 }
 
 /** Fetch `/api/v1/countries/{countryIso}` and open the slide-over Career Dossier Drawer. */
-export async function openCountryDossier(countryIso) {
+export async function openCountryDossier(countryIso, why = "") {
   if (!countryIso) return;
   const id = ++requestId;
   let data;
@@ -86,6 +87,8 @@ export async function openCountryDossier(countryIso) {
   if (id !== requestId || !data) return;
   current = data;
   renderText(data);
+  $("d-why").textContent = why;
+  $("d-why").hidden = !why;
   if (!drawer().classList.contains("open")) lastFocus = document.activeElement;
   $("scrim").hidden = false;
   drawer().classList.add("open");

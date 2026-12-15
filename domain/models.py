@@ -109,7 +109,7 @@ def _normalize_optional_choice(
     if not isinstance(value, str):
         raise ValidationError(f"{field_name} must be a string or None.")
     cleaned = value.strip()
-    if not cleaned:
+    if not cleaned or cleaned.casefold() == "any":
         return None
     if cleaned not in allowed:
         raise ValidationError(
@@ -347,6 +347,7 @@ class CountryRankRow:
     ppp_price_ratio: float
     ppp_source_year: int
     happiness_source_year: int
+    pay_median_range: tuple[float, float] | None
 
 
 @dataclass(frozen=True, slots=True)

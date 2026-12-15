@@ -153,6 +153,11 @@ function bindPriorities() {
 
 /* ---------- Data ---------- */
 
+function openDossier(iso) {
+  const row = ranked().find((r) => r.country_iso === iso);
+  openCountryDossier(iso, row ? whyText(row) : "");
+}
+
 const ranked = () => (data && (data.ranked || data.rankings || data.countries)) || [];
 const suppressed = () => (data && data.suppressed) || [];
 const payOf = (row) => salaryOf(row.salary, getState().pay_mode);
@@ -206,11 +211,35 @@ function drawKpi() {
 
 /* ---------- 1 Leaderboard (bar race) ---------- */
 
+const WHY = { pay: "pay", qol: "quality of life", demand: "job demand", remote: "remote work" };
+const listOf = (items) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
+
+/** One plain sentence explaining a country's place, from its pillar scores (0-100, relative to this ranking). */
+function whyText(row) {
+  const b = row.score_breakdown || {};
+  const keys = Object.keys(WHY).filter((k) => b[k] != null);
+  const strong = keys.filter((k) => b[k] >= 70).sort((x, y) => b[y] - b[x]).map((k) => WHY[k]);
+  const weak = keys.filter((k) => b[k] <= 35).sort((x, y) => b[x] - b[y]).map((k) => WHY[k]);
+  const parts = [];
+  if (strong.length) parts.push(`Strong on ${listOf(strong)}`);
+  if (weak.length) parts.push(`${strong.length ? "weaker" : "Weaker"} on ${listOf(weak)}`);
+  if (!parts.length) parts.push("Close to the middle on every priority");
+  if (b.remote == null) parts.push("no remote-work answers in these years");
+  const n = payOf(row).n;
+  if (n < 100) parts.push(`based on only ${formatN(n)} salaries, so treat it with caution`);
+  return parts.join("; ") + ".";
+}
+
+function rangeOf(row) {
+  const r = row.pay_median_range;
+  return r && r[0] != null && r[0] !== r[1] ? ` · likely ${formatK(r[0])}–${formatK(r[1])}` : "";
+}
+
 function tooltipFor(row) {
   const s = payOf(row);
   const b = row.score_breakdown || {};
   const pillars = ["pay", "qol", "demand", "remote"].map((k) => `${SHORT[k]} ${b[k] != null ? Number(b[k]).toFixed(1) : "—"}`).join(" · ");
-  return `<b>${esc(row.country_name)}</b> ${Number(row.composite_score).toFixed(1)}/100<br>${pillars}<br>Median ${formatK(s.median)} (${formatIqr(s.p25, s.p75)}) · pooled mean ${formatK(s.mean)}<br>Coverage ${formatPct(s.coverage)} · n=${formatN(s.n)} · PPP ${row.ppp_source_year ?? "—"} · Happiness ${row.happiness_source_year ?? "—"}<br><i>Click to open profile</i>`;
+  return `<b>${esc(row.country_name)}</b> ${Number(row.composite_score).toFixed(1)}/100<br>${pillars}<br>Median ${formatK(s.median)}${rangeOf(row)} · ${formatIqr(s.p25, s.p75)}<br>${esc(whyText(row))}<br>Coverage ${formatPct(s.coverage)} · n=${formatN(s.n)} · PPP ${row.ppp_source_year ?? "—"} · Happiness ${row.happiness_source_year ?? "—"}<br><i>Click to open profile</i>`;
 }
 
 function drawRace() {
@@ -262,7 +291,7 @@ function drawRace() {
       }],
     }, true);
     chart.off("click");
-    chart.on("click", (p) => openCountryDossier(raceOrder[p.dataIndex]));
+    chart.on("click", (p) => openDossier(raceOrder[p.dataIndex]));
   } else {
     chart.setOption({
       tooltip: { formatter: (p) => tooltipFor(byIso[raceOrder[p.dataIndex]]) },
@@ -307,7 +336,7 @@ function drawMap() {
   if (chart) {
     chart.off("click");
     chart.on("click", (p) => {
-      if (p.data && p.data.iso) openCountryDossier(p.data.iso);
+      if (p.data && p.data.iso) openDossier(p.data.iso);
     });
   }
 }
@@ -339,7 +368,7 @@ function drawTable() {
   const rows = ranked().map((r) => ({
     iso: r.country_iso, name: r.country_name, score: r.composite_score,
     ppp: r.salary && r.salary.median_ppp_usd, usd: r.salary && r.salary.median_usd,
-    happy: r.happiness_score, remote: r.remote_flexible_pct, n: r.salary && r.salary.n_measured,
+    happy: r.happiness_score, remote: r.remote_flexible_pct, n: payOf(r).n, why: whyText(r),
   }));
   const rankOf = Object.fromEntries([...rows].sort((a, b) => b.score - a.score).map((r, i) => [r.iso, i + 1]));
   rows.sort((a, b) => {
@@ -348,7 +377,7 @@ function drawTable() {
     return sortDir * (x - y);
   });
   $("rrows").innerHTML = rows.length
-    ? rows.map((r) => `<tr class="click" data-iso="${esc(r.iso)}" tabindex="0"><td class="n">${rankOf[r.iso]}</td><td><span class="iso">${esc(r.iso)}</span>${esc(r.name)}</td><td class="n"><b>${Number(r.score).toFixed(1)}</b></td><td class="n">${formatK(r.ppp)}</td><td class="n">${formatK(r.usd)}</td><td class="n">${r.happy != null ? Number(r.happy).toFixed(1) : "—"}</td><td class="n">${formatPct(r.remote)}</td><td class="n">${formatN(r.n)}</td></tr>`).join("")
+    ? rows.map((r) => `<tr class="click" data-iso="${esc(r.iso)}" tabindex="0" title="${esc(r.why)}"><td class="n">${rankOf[r.iso]}</td><td><span class="iso">${esc(r.iso)}</span>${esc(r.name)}</td><td class="n"><b>${Number(r.score).toFixed(1)}</b></td><td class="n">${formatK(r.ppp)}</td><td class="n">${formatK(r.usd)}</td><td class="n">${r.happy != null ? Number(r.happy).toFixed(1) : "—"}</td><td class="n">${formatPct(r.remote)}</td><td class="n">${formatN(r.n)}</td></tr>`).join("")
     : '<tr><td colspan="8">No countries match these filters.</td></tr>';
   document.querySelectorAll("#rtab th.sortable").forEach((th) => {
     const on = th.dataset.k === sortKey;
@@ -373,13 +402,13 @@ function bindTable() {
   });
   $("rrows").addEventListener("click", (e) => {
     const tr = e.target.closest("tr[data-iso]");
-    if (tr) openCountryDossier(tr.dataset.iso);
+    if (tr) openDossier(tr.dataset.iso);
   });
   $("rrows").addEventListener("keydown", (e) => {
     const tr = e.target.closest("tr[data-iso]");
     if (tr && (e.key === "Enter" || e.key === " ")) {
       e.preventDefault();
-      openCountryDossier(tr.dataset.iso);
+      openDossier(tr.dataset.iso);
     }
   });
 }

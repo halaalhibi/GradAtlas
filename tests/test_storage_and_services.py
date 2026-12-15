@@ -1,9 +1,11 @@
 """Tests for GradAtlas storage and analytical services."""
 
 import duckdb
+import numpy as np
 import pandas as pd
 
 from domain.models import ProfileQuery, RankingWeights
+from services.aggregations import compute_median_ranges
 from services.analytics_service import AnalyticsService
 from storage.parquet_store import ParquetAnalyticsStore
 
@@ -180,3 +182,25 @@ def test_every_metric_reports_its_own_sample_size_and_respects_min_n(tmp_path) -
     assert analytics.get_language_quadrant(strict) == []
     assert analytics.get_education_payoff(strict)[0]["salary"].median_usd is None
     assert analytics.get_experience_salary_density(strict)["percentiles"]["p50"][0] is None
+
+
+def test_median_range_is_wide_for_small_samples_and_tight_for_large_ones() -> None:
+    rng = np.random.default_rng(0)
+    frame = pd.DataFrame(
+        {"group": ["small"] * 31 + ["large"] * 3000, "pay": rng.lognormal(11, 0.5, 3031)}
+    )
+    ranges = compute_median_ranges(frame, "group", "pay")
+    for group in ("small", "large"):
+        low, high = ranges[group]
+        assert low <= frame.loc[frame["group"] == group, "pay"].median() <= high
+    assert (ranges["small"][1] - ranges["small"][0]) > 4 * (ranges["large"][1] - ranges["large"][0])
+
+
+def test_any_is_an_explicit_no_filter_value_and_rankings_carry_a_pay_range(ingested_container) -> None:
+    assert ProfileQuery(exp_band="any", ed_level="ANY", work_mode=" any ").exp_band is None
+    result = ingested_container.ranking.rank_countries(ProfileQuery(min_n=1), RankingWeights())
+    for row in result["ranked"]:
+        low, high = row.pay_median_range
+        assert low <= row.salary.median_ppp_usd <= high
+    header = ingested_container.ranking.export_rankings_csv(ProfileQuery(min_n=1), RankingWeights())
+    assert header.splitlines()[0].endswith("pay_median_low,pay_median_high")

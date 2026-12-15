@@ -23,13 +23,15 @@ const OPTIONS = {
   role_match: ["any", "all"],
   lang_match: ["any", "all"],
 };
+// Filters where "any" (no filter) is a real choice; the UI starts experience at New Grad, so "any" must survive in URLs.
+const FILTER_KEYS_WITH_ANY = { exp_band: true, ed_level: true, work_mode: true };
 const WEIGHT_KEYS = ["pay_weight", "qol_weight", "demand_weight", "remote_weight"];
 const YEAR_MIN = 2019;
 const YEAR_MAX = 2026;
 
 export const DEFAULTS = Object.freeze({
   role: [], role_match: "any", lang: [], lang_match: "any",
-  exp_band: "", ed_level: "", work_mode: "",
+  exp_band: "0-2", ed_level: "", work_mode: "",
   year_start: 2024, year_end: 2026, min_n: 30,
   pay_weight: 45, qol_weight: 25, demand_weight: 15, remote_weight: 15, pay_mode: "ppp",
   country: [],
@@ -74,7 +76,9 @@ export function readStateFromUrl() {
   for (const [key, allowed] of Object.entries(OPTIONS)) {
     if (!q.has(key)) continue;
     const v = q.get(key).trim();
-    if (!allowed.includes(v)) errors.push(`${key} = "${short(v)}" · must be one of: ${allowed.join(", ")}`);
+    const blankable = key in FILTER_KEYS_WITH_ANY;
+    if (blankable && v === "any") next[key] = "";
+    else if (!allowed.includes(v)) errors.push(`${key} = "${short(v)}" · must be one of: ${(blankable ? ["any", ...allowed] : allowed).join(", ")}`);
     else next[key] = v;
   }
 
@@ -110,7 +114,8 @@ export function toParams(options = {}) {
   if (state.role.length && state.role_match !== "any") q.set("role_match", state.role_match);
   state.lang.forEach((l) => q.append("lang", l));
   if (state.lang.length && state.lang_match !== "any") q.set("lang_match", state.lang_match);
-  for (const key of ["exp_band", "ed_level", "work_mode"]) if (state[key]) q.set(key, state[key]);
+  // Always explicit: the server's default is "any", so leaving out the New Grad default would show everyone.
+  for (const key of Object.keys(FILTER_KEYS_WITH_ANY)) if (state[key] || DEFAULTS[key]) q.set(key, state[key] || "any");
   for (const key of ["year_start", "year_end", "min_n"]) if (state[key] !== DEFAULTS[key]) q.set(key, state[key]);
   if (weights) {
     for (const key of WEIGHT_KEYS) if (state[key] !== DEFAULTS[key]) q.set(key, state[key]);
