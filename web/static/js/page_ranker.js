@@ -194,8 +194,8 @@ async function load() {
 
 function render() {
   if (!data) return;
-  $("metric-home").hidden = !home();
-  if (!home() && mapMetric === "home") mapMetric = "score";
+  $("metric-home").hidden = !homeReady();
+  if (!homeReady() && mapMetric === "home") mapMetric = "score";
   setPressed("metric", "k", mapMetric);
   drawKpi();
   drawRace();
@@ -257,6 +257,8 @@ function rangeOf(row) {
 let homeNames = {};
 let announceHome = false;
 const home = () => (data && data.home && data.home.country_iso === getState().home ? data.home : null);
+// The map view and table column need a home median; without one only the explanation is shown.
+const homeReady = () => Boolean(home() && home().median_pay);
 const homeName = () => (home() && (home().country_name || homeNames[home().country_iso])) || getState().home;
 
 /** Why the home baseline is missing, with the filter change most likely to fix it. */
@@ -310,6 +312,12 @@ function bindHome() {
       homeNames = Object.fromEntries(cat.countries.map((c) => [c.iso, c.name]));
       select.insertAdjacentHTML("beforeend", cat.countries.map((c) => `<option value="${esc(c.iso)}">${esc(c.name)}</option>`).join(""));
       select.value = getState().home;
+      // A code from a hand-edited link that is not in the data would leave the dropdown and the page disagreeing.
+      if (getState().home && !homeNames[getState().home]) {
+        select.value = "";
+        writeStateToUrl({ home: "" });
+        refresh();
+      }
     })
     .catch(() => (select.disabled = true));
 }
@@ -473,6 +481,10 @@ function drawPpp() {
 /* ---------- Table ---------- */
 
 function drawTable() {
+  if (sortKey === "vs" && !homeReady()) {
+    sortKey = "score";
+    sortDir = -1;
+  }
   const rows = ranked().map((r) => ({
     iso: r.country_iso, name: r.country_name, score: r.composite_score,
     ppp: r.salary && r.salary.median_ppp_usd, usd: r.salary && r.salary.median_usd,
@@ -485,9 +497,9 @@ function drawTable() {
     return sortDir * (x - y);
   });
   $("rrows").innerHTML = rows.length
-    ? rows.map((r) => `<tr class="click" data-iso="${esc(r.iso)}" tabindex="0" title="${esc(r.why)}"><td class="n">${rankOf[r.iso]}</td><td><span class="iso">${esc(r.iso)}</span>${esc(r.name)}</td><td class="n"><b>${Number(r.score).toFixed(1)}</b></td><td class="n">${formatK(r.ppp)}</td><td class="n">${formatK(r.usd)}</td><td class="n">${r.happy != null ? Number(r.happy).toFixed(1) : "—"}</td><td class="n">${formatPct(r.remote)}</td><td class="n">${formatN(r.n)}</td>${home() ? `<td class="n">${r.vs == null ? "—" : `<span class="${r.vs >= 0 ? "up" : "dn"}">${signed(r.vs)}</span>`}</td>` : ""}</tr>`).join("")
-    : `<tr><td colspan="${home() ? 9 : 8}">No countries match these filters.</td></tr>`;
-  $("th-home").hidden = !home();
+    ? rows.map((r) => `<tr class="click" data-iso="${esc(r.iso)}" tabindex="0" title="${esc(r.why)}"><td class="n">${rankOf[r.iso]}</td><td><span class="iso">${esc(r.iso)}</span>${esc(r.name)}</td><td class="n"><b>${Number(r.score).toFixed(1)}</b></td><td class="n">${formatK(r.ppp)}</td><td class="n">${formatK(r.usd)}</td><td class="n">${r.happy != null ? Number(r.happy).toFixed(1) : "—"}</td><td class="n">${formatPct(r.remote)}</td><td class="n">${formatN(r.n)}</td>${homeReady() ? `<td class="n">${r.vs == null ? "—" : `<span class="${r.vs >= 0 ? "up" : "dn"}">${signed(r.vs)}</span>`}</td>` : ""}</tr>`).join("")
+    : `<tr><td colspan="${homeReady() ? 9 : 8}">No countries match these filters.</td></tr>`;
+  $("th-home").hidden = !homeReady();
   document.querySelectorAll("#rtab th.sortable").forEach((th) => {
     const on = th.dataset.k === sortKey;
     th.setAttribute("aria-sort", on ? (sortDir < 0 ? "descending" : "ascending") : "none");

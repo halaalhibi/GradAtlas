@@ -180,6 +180,8 @@ export async function apiGet(path, params = {}, signal) {
   try {
     body = await response.json();
   } catch (e) {
+    // A request cancelled while its body is being read must stay cancelled, not look like an empty success.
+    if (e.name === "AbortError") throw e;
     body = null;
   }
   if (!response.ok) {
