@@ -185,10 +185,18 @@ async function load() {
   }
   setProvenance(data.provenance);
   render();
+  if (announceHome && home()) {
+    announceHome = false;
+    if (home().median_pay) flash(`Comparing with staying in ${homeName()}: see the map, the pay chart and the last table column.`);
+    else flash(`Can't compare with ${homeName()} yet: ${homeShortfall().found}. Try to ${homeShortfall().fix}.`, false);
+  }
 }
 
 function render() {
   if (!data) return;
+  $("metric-home").hidden = !home();
+  if (!home() && mapMetric === "home") mapMetric = "score";
+  setPressed("metric", "k", mapMetric);
   drawKpi();
   drawRace();
   drawMap();
@@ -212,7 +220,7 @@ function drawKpi() {
     ["Measured salaries", formatN(measured), total ? `${formatPct((100 * measured) / total)} gave pay` : ""],
     ["Global median", formatK(global.median), unit],
     home()
-      ? [`Staying in ${homeName()}`, formatK(home().median_pay), home().median_pay ? `${unit} median · n=${formatN(home().n_measured)}` : `only ${formatN(home().n_measured)} salaries`]
+      ? [`Staying in ${homeName()}`, formatK(home().median_pay), home().median_pay ? `${unit} median · n=${formatN(home().n_measured)}` : `${homeShortfall().found} · ${homeShortfall().fix}`]
       : ["Global pooled mean", formatK(global.mean), unit + " · weighted by n"],
   ];
   $("kpi").innerHTML = cards.map(([k, v, h]) => `<div class="kc"><span>${k}</span><b>${esc(v)}</b><i>${esc(h)}</i></div>`).join("");
@@ -247,8 +255,18 @@ function rangeOf(row) {
 /* ---------- Stay or go ---------- */
 
 let homeNames = {};
+let announceHome = false;
 const home = () => (data && data.home && data.home.country_iso === getState().home ? data.home : null);
 const homeName = () => (home() && (home().country_name || homeNames[home().country_iso])) || getState().home;
+
+/** Why the home baseline is missing, with the filter change most likely to fix it. */
+function homeShortfall() {
+  const h = home();
+  const n = h.n_measured;
+  const fix = getState().exp_band ? "set Experience to Any" : "widen the Years range";
+  const found = n ? `only ${formatN(n)} ${n === 1 ? "salary" : "salaries"}, ${formatN(getState().min_n)} needed` : "no salaries";
+  return { found, fix };
+}
 
 /** Percent change in pay versus staying home, or null when either side has too few answers. */
 function vsHome(row) {
@@ -263,7 +281,10 @@ const signed = (v, unit = "%") => `${v > 0 ? "+" : ""}${v}${unit}`;
 function homeText(row) {
   const h = home();
   if (!h) return "";
-  if (!h.median_pay) return `Too few salaries from ${homeName()} (${formatN(h.n_measured)}) to compare with staying.`;
+  if (!h.median_pay) {
+    const { found, fix } = homeShortfall();
+    return `Can't compare with staying in ${homeName()}: ${found} with these filters. Try to ${fix}.`;
+  }
   if (row.country_iso === h.country_iso) return "This is your home country.";
   const parts = [`Compared with staying in ${homeName()}: pay ${signed(vsHome(row))}`];
   if (row.happiness_score != null && h.happiness_score != null) {
@@ -279,6 +300,9 @@ function bindHome() {
   const select = $("home");
   select.addEventListener("change", () => {
     writeStateToUrl({ home: select.value });
+    // Show the comparison where people are looking: the map switches to "vs. home" while a home is chosen.
+    mapMetric = select.value ? "home" : "score";
+    announceHome = Boolean(select.value);
     refresh();
   });
   loadCatalog()
@@ -375,20 +399,37 @@ function drawMap() {
     setEmpty("c-map", true, "The world map could not load", "The ranking table below still works.");
     return;
   }
-  const valueOf = { score: (r) => r.composite_score, pay: (r) => toK(payOf(r).median), happy: (r) => r.happiness_score }[mapMetric];
-  const points = rows.map((r) => ({ name: mapName(r.country_name), value: valueOf(r), iso: r.country_iso })).filter((p) => p.value != null);
+  const valueOf = { score: (r) => r.composite_score, pay: (r) => toK(payOf(r).median), happy: (r) => r.happiness_score, home: vsHome }[mapMetric];
+  let points = rows.map((r) => ({ name: mapName(r.country_name), value: valueOf(r), iso: r.country_iso })).filter((p) => p.value != null);
+  const homeRegion = mapMetric === "home" ? mapName(homeName()) : null;
+  $("map-q").textContent = homeRegion
+    ? `Median pay compared with staying in ${homeName()}, which is highlighted in its own colour`
+    : "Hover a country and the scale points to its value";
+  if (homeRegion) points = points.filter((p) => p.iso !== home().country_iso);
   const values = points.map((p) => p.value);
   const sorted = [...rows].sort((a, b) => b.composite_score - a.composite_score).map((r) => r.country_iso);
-  const fmt = { score: (v) => `${Number(v).toFixed(1)} / 100`, pay: (v) => `${formatK(v * 1000)} median`, happy: (v) => `${Number(v).toFixed(2)} / 10` }[mapMetric];
+  const fmt = { score: (v) => `${Number(v).toFixed(1)} / 100`, pay: (v) => `${formatK(v * 1000)} median`, happy: (v) => `${Number(v).toFixed(2)} / 10`,
+    home: (v) => `${signed(v)} pay vs. staying in ${esc(homeName())}` }[mapMetric];
   const chart = setChart("c-map", {
     geo: { map: "world", roam: false, boundingCoords: [[-170, 84], [190, -58]], itemStyle: { areaColor: T.line, borderColor: T.bg, borderWidth: 0.6 },
+      regions: homeRegion ? [{ name: homeRegion, itemStyle: { areaColor: T.pal[2], borderColor: T.ink, borderWidth: 1.2 } }] : [],
       emphasis: { label: { show: false }, itemStyle: { areaColor: T.acc2 } }, select: { disabled: true } },
     tooltip: { ...baseOption().tooltip, trigger: "item", formatter: (p) => {
+      if (homeRegion && p.name === homeRegion) return `${esc(p.name)}: your home country`;
       if (!p.data || p.value == null || Number.isNaN(p.value)) return `${esc(p.name)}: not ranked`;
       const k = sorted.indexOf(p.data.iso);
       return `${esc(p.name)}: ${fmt(p.value)}` + (k >= 0 ? `<br><span style="opacity:.75">#${k + 1} of ${sorted.length} in your ranking</span>` : "");
     } },
-    visualMap: { type: "continuous", min: values.length ? Math.floor(Math.min(...values)) : 0, max: values.length ? Math.ceil(Math.max(...values)) : 100,
+    visualMap: homeRegion
+      ? { type: "piecewise", orient: "horizontal", left: "center", bottom: 0, itemWidth: 14, itemHeight: 12, textStyle: { color: T.ink },
+          inRange: { color: [T.lo, T.hi] },
+          pieces: [
+            { lt: 0, label: "Less than home", color: T.bad },
+            { gte: 0, lt: 50, label: "Up to +50%" },
+            { gte: 50, lt: 100, label: "+50% to +100%" },
+            { gte: 100, label: "More than double" },
+          ] }
+      : { type: "continuous", min: values.length ? Math.floor(Math.min(...values)) : 0, max: values.length ? Math.ceil(Math.max(...values)) : 100,
       orient: "horizontal", left: "center", bottom: 0, itemWidth: 12, itemHeight: 260, text: ["Higher", "Lower"], textStyle: { color: T.ink },
       inRange: { color: [T.lo, T.hi] }, calculable: false, hoverLink: true },
     series: [{ type: "map", geoIndex: 0, data: points }],
@@ -409,15 +450,22 @@ function drawPpp() {
     setEmpty("c-ppp", true);
     return;
   }
+  const h = home();
+  const line = h && h.median_pay ? { silent: true, symbol: "none", lineStyle: { type: "dashed", color: T.bad, width: 2 },
+    label: { formatter: `Staying in ${homeName()}: ${formatK(h.median_pay)}`, position: "start", distance: 6, color: T.ink, fontWeight: 700, backgroundColor: T.bg, padding: [2, 6], borderRadius: 4 },
+    data: [{ xAxis: toK(h.median_pay) }] } : undefined;
+  const homeSeries = getState().pay_mode === "ppp" ? 1 : 0;
+  $("ppp-q").textContent = "The same median salary before and after cost of living · top 15 eligible countries" +
+    (line ? ` · dashed line = staying in ${homeName()} (${getState().pay_mode === "ppp" ? "PPP" : "nominal"})` : "");
   setChart("c-ppp", {
-    grid: { left: 8, right: 24, top: 6, bottom: 40, containLabel: true },
+    grid: { left: 8, right: 24, top: line ? 30 : 6, bottom: 40, containLabel: true },
     legend: leg(),
     tooltip: { ...baseOption().tooltip, trigger: "axis", axisPointer: { type: "shadow" }, valueFormatter: (v) => (v == null ? "—" : formatK(v * 1000)) },
     xAxis: val({ axisLabel: { color: T.mut, ...kAxis } }),
     yAxis: cat(rows.map((r) => r.country_name), { inverse: true, axisLabel: { color: T.ink, fontSize: 12 } }),
     series: [
-      hbar("Median nominal USD", rows.map((r) => toK(r.salary && r.salary.median_usd)), T.acc2),
-      hbar("Median PPP USD", rows.map((r) => toK(r.salary && r.salary.median_ppp_usd)), T.acc),
+      hbar("Median nominal USD", rows.map((r) => toK(r.salary && r.salary.median_usd)), T.acc2, homeSeries === 0 && line ? { markLine: line } : {}),
+      hbar("Median PPP USD", rows.map((r) => toK(r.salary && r.salary.median_ppp_usd)), T.acc, homeSeries === 1 && line ? { markLine: line } : {}),
     ],
   });
 }
@@ -501,6 +549,7 @@ export async function initRankerPage() {
   drawPrio();
   setPressed("paymode", "m", getState().pay_mode);
   setPressed("caution", "c", getState().cautious);
+  if (getState().home) mapMetric = "home";
   bindPriorities();
   bindHome();
   bindTable();

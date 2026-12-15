@@ -50,17 +50,18 @@
   </div>
 
   <div class="row" style="justify-content:space-between;margin-top:28px">
-    <div><h2>World view of the same ranking</h2><p class="q">Hover a country and the scale points to its value</p></div>
+    <div><h2>World view of the same ranking</h2><p class="q" id="map-q">Hover a country and the scale points to its value</p></div>
     <div class="row" role="group" aria-label="Map metric" id="metric">
       <button type="button" data-k="score" aria-pressed="true">Match score</button>
       <button type="button" data-k="pay" aria-pressed="false">Median pay</button>
       <button type="button" data-k="happy" aria-pressed="false">Happiness</button>
+      <button type="button" data-k="home" aria-pressed="false" id="metric-home" hidden>vs. home</button>
     </div>
   </div>
   <div class="fig" style="height:460px"><div id="c-map"></div></div>
 
   <h2 style="margin-top:28px">2 · Nominal USD vs. PPP Reality Check</h2>
-  <p class="q">The same median salary before and after cost of living · top 15 eligible countries</p>
+  <p class="q" id="ppp-q">The same median salary before and after cost of living · top 15 eligible countries</p>
   <div class="fig" style="height:600px"><div id="c-ppp"></div></div>
 
   <div class="hrow" style="margin-top:28px">
