@@ -88,6 +88,7 @@ GradAtlas/
 ├── .gitignore                           # Excludes virtualenvs, caches, local notes, and downloaded/generated data
 ├── CLEANING_REPORT.md                   # Step-by-step data-cleaning report and per-year audit ledger
 ├── README.md                            # Project overview, setup instructions, and repository map
+├── contributions/                     # One file per team member: <NAME>_<STUDENT_ID>_<GITHUB_USERNAME>.md
 ├── domain/                              # Core data models, error types, and abstract interfaces
 │   ├── __init__.py                      # Package initializer
 │   ├── errors.py                        # Structured GradAtlasError hierarchy (403/404/409/422/502/503/500)
